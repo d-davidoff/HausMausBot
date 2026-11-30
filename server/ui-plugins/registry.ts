@@ -8,7 +8,7 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 
@@ -44,7 +44,8 @@ function resolveContainedFile(rootDir: string, relativePath: string): string | n
   const candidate = resolve(realRoot, relativePath);
   if (!existsSync(candidate)) return null;
   const realCandidate = realpathSync(candidate);
-  if (realCandidate !== realRoot && !realCandidate.startsWith(`${realRoot}/`)) {
+  const fromRoot = relative(realRoot, realCandidate);
+  if (isAbsolute(fromRoot) || fromRoot === ".." || fromRoot.startsWith(`..${sep}`)) {
     return null;
   }
   const stat = statSync(realCandidate);

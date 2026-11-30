@@ -25,10 +25,13 @@ export async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
         const detail = await world.runStep(step, ctx);
         steps.push({ step, ok: true, detail, durationMs: Date.now() - stepStart });
       } catch (failure) {
+        const detail = failure instanceof Error
+          ? failure.message + (failure.cause instanceof Error ? ": " + failure.cause.message : "")
+          : String(failure);
         steps.push({
           step,
           ok: false,
-          detail: failure instanceof Error ? failure.message : String(failure),
+          detail,
           durationMs: Date.now() - stepStart,
         });
         throw failure;

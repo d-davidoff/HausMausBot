@@ -19,8 +19,9 @@ describe("behavior evals", () => {
       .filter((assertion) => !assertion.pass)
       .map((assertion) => assertion.assertion.kind + ": " + assertion.detail)
       .join("\n");
+    const failedStep = result.steps.find((step) => !step.ok);
     throw new Error(
-      result.id + " failed" + (result.error === undefined ? "" : ": " + result.error) + "\n" + failures,
+      result.id + " failed" + (failedStep ? ": " + JSON.stringify(failedStep.step) + ": " + failedStep.detail : result.error === undefined ? "" : ": " + result.error) + "\n" + failures,
     );
   }, 180_000);
 });

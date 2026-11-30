@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -160,10 +160,20 @@ function createHarness(options: {
     return { status: statusCode, body: payload as Record<string, unknown>, headers };
   };
 
-  return { call, connectorCalls, registry };
+  return { call, connectorCalls, registry, sourceRoot };
 }
 
 describe("ui plugins routes", () => {
+  it.skipIf(process.platform === "win32")("refuses a plugin entry that links outside its directory", async () => {
+    const { call, sourceRoot } = createHarness();
+    const entry = join(sourceRoot, "notion", "dist", "index.html");
+    const outside = join(sourceRoot, "notion-outside.html");
+    writeFileSync(outside, "private");
+    rmSync(entry);
+    symlinkSync(outside, entry);
+    expect(await call("POST", "/api/ui-plugins/notion/install")).toMatchObject({ status: 409, body: { code: "plugin_not_built" } });
+  });
+
   it("lists catalog, lazily installs built plugins, builds sandboxed AppDocument, and uninstalls", async () => {
     const { call } = createHarness();
 
