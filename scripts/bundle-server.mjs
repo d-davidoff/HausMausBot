@@ -90,11 +90,13 @@ await build({
   banner: NODE_REQUIRE,
 });
 
-const photoPlugin = join(root, "plugins", "google-photos");
-const bundledPhotoPlugin = join(root, "dist-server", "plugins", "google-photos");
-mkdirSync(join(bundledPhotoPlugin, "dist"), { recursive: true });
-copyFileSync(join(photoPlugin, "manifest.json"), join(bundledPhotoPlugin, "manifest.json"));
-copyFileSync(join(photoPlugin, "dist", "index.html"), join(bundledPhotoPlugin, "dist", "index.html"));
+for (const name of ["google-photos", "home-exercise"]) {
+  const plugin = join(root, "plugins", name);
+  const bundledPlugin = join(root, "dist-server", "plugins", name);
+  mkdirSync(join(bundledPlugin, "dist"), { recursive: true });
+  copyFileSync(join(plugin, "manifest.json"), join(bundledPlugin, "manifest.json"));
+  copyFileSync(join(plugin, "dist", "index.html"), join(bundledPlugin, "dist", "index.html"));
+}
 
 // External MCP clients launch this as an independent stdio process, so release
 // users need no repository, TypeScript, pnpm or node_modules.

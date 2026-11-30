@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "id": "home-exercise",
+  "version": "0.1.0",
+  "name": "Home Exercise",
+  "description": "Browse exercise videos and time a session.",
+  "entry": "dist/index.html",
+  "uses": []
+}
