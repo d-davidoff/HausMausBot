@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 
-import { PHOTO_FRAME_RPC, UI_PLUGIN_RPC_METHODS, type UiPluginRpcMethod } from "../../packages/phone-protocol/src/app-rpc.ts";
+import { PLUGIN_STATE_LIST_RPC, NETWORK_READ_RPC, SHARED_STATE_RPC, PHOTO_FRAME_RPC, UI_PLUGIN_RPC_METHODS, type UiPluginRpcMethod } from "../../packages/phone-protocol/src/app-rpc.ts";
+import type { SharedPluginState } from "../ui-plugins/shared-state.ts";
+import { readPluginPages } from "../ui-plugins/network.ts";
 import { UI_PLUGIN_ID_PATTERN } from "../../packages/phone-protocol/src/wire.ts";
 import { PHOTO_FRAME_PLUGIN_ID } from "../../shared/dashboard-photos.ts";
 import { APP_LIMITS } from "../../shared/app.ts";
@@ -47,6 +49,7 @@ function decodePluginSegment(raw: string): string | null {
 export function createUiPluginsRoutes(deps: {
   registry: UiPluginRegistry;
   stateStore: PluginStateStore;
+  sharedState?: SharedPluginState;
   connector: PluginConnectorGateway;
   authorizeMember?: (auth: RequestAuth) => Promise<boolean> | boolean;
   canAccessBot?: (auth: RequestAuth, botId: string) => boolean;
@@ -166,6 +169,48 @@ export function createUiPluginsRoutes(deps: {
 
       if (rpcMethod === PHOTO_FRAME_RPC) {
         return json(res, 409, { error: { code: RPC_HOST_REFUSED, message: "Open the dashboard configurator to set up the photo frame." } });
+      }
+
+      if (rpcMethod === PLUGIN_STATE_LIST_RPC) {
+        if (!pluginHasUse(manifest.uses, "state")) return json(res, 403, { error: { code: RPC_HOST_REFUSED, message: "Plugin state is not enabled." } });
+        if (typeof params.prefix !== "string" || params.prefix.length > APP_LIMITS.pageStateKeyChars) return json(res, 400, { error: { code: RPC_INVALID_PARAMS, message: "A valid prefix is required." } });
+        const scope = { userId: access.userId, botId: parsedBot.data, pluginId };
+        const keys = deps.stateStore.keys(scope);
+        if (!keys.ok) return json(res, keys.status, { error: { code: RPC_HOST_REFUSED, message: keys.error } });
+        const entries: Array<{ key: string; value: unknown }> = [];
+        for (const key of keys.value.filter((key) => key.startsWith(params.prefix as string))) {
+          const item = deps.stateStore.get(scope, key);
+          if (!item.ok) return json(res, item.status, { error: { code: RPC_HOST_REFUSED, message: item.error } });
+          if (item.value !== undefined) entries.push({ key, value: item.value });
+        }
+        return json(res, 200, { entries });
+      }
+
+      if (rpcMethod === NETWORK_READ_RPC) {
+        if (!manifest.network?.fetchDomains?.length) return json(res, 403, { error: { code: RPC_HOST_REFUSED, message: "Remote page access is not enabled for this plugin." } });
+        try { return json(res, 200, { pages: await readPluginPages(manifest.network.fetchDomains, params.urls) }); }
+        catch { return json(res, 400, { error: { code: RPC_INVALID_PARAMS, message: "Invalid remote page request." } }); }
+      }
+
+      if (rpcMethod === SHARED_STATE_RPC) {
+        if (!pluginHasUse(manifest.uses, "shared-state") || !deps.sharedState) return json(res, 403, { error: { code: RPC_HOST_REFUSED, message: "Shared state is not enabled for this plugin." } });
+        const action = params.action;
+        if (action === "list") {
+          const result = deps.sharedState.list(pluginId);
+          return json(res, 200, { entries: result.entries });
+        }
+        if (action === "compare-and-set-many") {
+          const result = deps.sharedState.compareAndSetMany(pluginId, params.changes as never);
+          return result.ok ? json(res, 200, {}) : json(res, result.status, { error: { code: RPC_HOST_REFUSED, message: result.error } });
+        }
+        if (typeof params.key !== "string") return json(res, 400, { error: { code: RPC_INVALID_PARAMS, message: "A state key is required." } });
+        if (action === "get") {
+          const result = deps.sharedState.get(pluginId, params.key);
+          return result.ok ? json(res, 200, { version: result.version, ...(result.value === undefined ? {} : { value: result.value }) }) : json(res, result.status, { error: { code: RPC_HOST_REFUSED, message: result.error } });
+        }
+        if (action !== "compare-and-set" || !Number.isSafeInteger(params.version) || Number(params.version) < 0 || params.value === undefined) return json(res, 400, { error: { code: RPC_INVALID_PARAMS, message: "A version and value are required." } });
+        const result = deps.sharedState.compareAndSet(pluginId, params.key, params.version as number, params.value);
+        return result.ok ? json(res, 200, {}) : json(res, result.status, { error: { code: RPC_HOST_REFUSED, message: result.error } });
       }
 
       if (rpcMethod === "mausbot/data/query") {

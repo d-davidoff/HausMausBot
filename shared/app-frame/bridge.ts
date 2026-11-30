@@ -16,6 +16,10 @@ import {
   type PageUse,
   type PluginRpcMethod,
   PHOTO_FRAME_RPC,
+  SHARED_STATE_RPC,
+  NETWORK_READ_RPC,
+  PLUGIN_STATE_LIST_RPC,
+  VIDEO_EMBED_RPC,
   type JsonRpcError,
   type JsonRpcId,
   type JsonRpcMessage,
@@ -291,6 +295,7 @@ export function createAppBridge(options: AppBridgeOptions): AppBridge {
     message: rateLimiter(APP_FRAME_LIMITS.rates.message, now),
     openLink: rateLimiter(APP_FRAME_LIMITS.rates.openLink, now),
     rpc: rateLimiter(APP_FRAME_LIMITS.rates.rpc, now),
+    network: rateLimiter(APP_FRAME_LIMITS.rates.rpc, now),
     log: rateLimiter([[60_000, APP_FRAME_LIMITS.logsPerMinute]], now),
   };
   // ui/update-model-context: the latest wins, at most one a second.
@@ -390,6 +395,35 @@ export function createAppBridge(options: AppBridgeOptions): AppBridge {
   const onPluginRpc = async (id: JsonRpcId, method: PluginRpcMethod, params: Record<string, unknown>) => {
     if (mcp) return fail(id, RPC_METHOD_NOT_FOUND, "Method not found");
     if (doc.room) return fail(id, RPC_HOST_REFUSED, ROOM_VIEW_ONLY);
+    if (method === PLUGIN_STATE_LIST_RPC) {
+      if (!doc.messageId.startsWith("plugin:") || !doc.can.state) return fail(id, RPC_HOST_REFUSED, "This app cannot list plugin state.");
+      if (!rates.rpc.take()) return fail(id, RPC_HOST_REFUSED, "Too many requests. Wait a moment.");
+      try { respond(id, (await adapter.callRpc(method, params)) ?? {}); }
+      catch (error) { const failure = rpcErrorFrom(error); fail(id, failure.code, failure.message); }
+      return;
+    }
+    if (method === NETWORK_READ_RPC) {
+      if (!doc.messageId.startsWith("plugin:")) return fail(id, RPC_HOST_REFUSED, "This app cannot read remote pages.");
+      if (!rates.network.take()) return fail(id, RPC_HOST_REFUSED, "Too many requests. Wait a moment.");
+      try { respond(id, (await adapter.callRpc(method, params)) ?? {}); }
+      catch (error) { const failure = rpcErrorFrom(error); fail(id, failure.code, failure.message); }
+      return;
+    }
+    if (method === SHARED_STATE_RPC) {
+      if (!doc.messageId.startsWith("plugin:") || !doc.can.state) return fail(id, RPC_HOST_REFUSED, "This app cannot access shared state.");
+      if (!rates.rpc.take()) return fail(id, RPC_HOST_REFUSED, "Too many shared state requests. Wait a moment.");
+      try { respond(id, (await adapter.callRpc(method, params)) ?? {}); }
+      catch (error) { const failure = rpcErrorFrom(error); fail(id, failure.code, failure.message); }
+      return;
+    }
+    if (method === VIDEO_EMBED_RPC) {
+      if (!doc.messageId.startsWith("plugin:") || !doc.can.pluginVideoEmbed) return fail(id, RPC_HOST_REFUSED, "This app cannot open video embeds.");
+      if (!adapter.engaged()) return fail(id, RPC_HOST_REFUSED, "Select a video to open it.");
+      if (!rates.rpc.take()) return fail(id, RPC_HOST_REFUSED, "Too many video requests. Wait a moment.");
+      try { respond(id, (await adapter.callRpc(method, params)) ?? {}); }
+      catch (error) { const failure = rpcErrorFrom(error); fail(id, failure.code, failure.message); }
+      return;
+    }
     if (method === PHOTO_FRAME_RPC) {
       if (doc.messageId !== `plugin:${PHOTO_FRAME_PLUGIN_ID}`) return fail(id, RPC_HOST_REFUSED, "This app cannot configure the photo frame.");
       if (!rates.rpc.take()) return fail(id, RPC_HOST_REFUSED, "Too many photo frame requests. Wait a moment.");

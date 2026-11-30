@@ -14,7 +14,7 @@ export const UI_PLUGIN_LIMITS = {
   rpcArgumentsBytes: 64 * 1024,
 } as const;
 
-export type UiPluginUse = "state" | `connector:${string}`;
+export type UiPluginUse = "state" | "shared-state" | "video-embed" | `connector:${string}`;
 
 export interface UiPluginManifest {
   v: 1;
@@ -31,6 +31,8 @@ export interface UiPluginManifest {
   network?: {
     connectDomains?: string[];
     resourceDomains?: string[];
+    imageDomains?: string[];
+    fetchDomains?: string[];
   };
 }
 
@@ -99,7 +101,7 @@ export function isSafePluginRelativePath(raw: unknown): raw is string {
 }
 
 export function parsePluginUse(raw: unknown): UiPluginUse | null {
-  if (raw === "state") return "state";
+  if (raw === "state" || raw === "shared-state" || raw === "video-embed") return raw;
   if (typeof raw !== "string" || !raw.startsWith(UI_PLUGIN_CONNECTOR_PREFIX)) return null;
   const slug = raw.slice(UI_PLUGIN_CONNECTOR_PREFIX.length);
   return CONNECTOR_SLUG_PATTERN.test(slug) ? (`connector:${slug}` as UiPluginUse) : null;
@@ -202,13 +204,17 @@ export function parseUiPluginManifest(
     };
     const connectDomains = parseDomains(raw.network.connectDomains);
     const resourceDomains = parseDomains(raw.network.resourceDomains);
-    if (!connectDomains || !resourceDomains) {
+    const imageDomains = parseDomains(raw.network.imageDomains);
+    const fetchDomains = parseDomains(raw.network.fetchDomains);
+    if (!connectDomains || !resourceDomains || !imageDomains || !fetchDomains) {
       return { ok: false, error: "Plugin network domains must be arrays of non-empty strings." };
     }
-    if (connectDomains.length > 0 || resourceDomains.length > 0) {
+    if (connectDomains.length > 0 || resourceDomains.length > 0 || imageDomains.length > 0 || fetchDomains.length > 0) {
       network = {
         ...(connectDomains.length > 0 ? { connectDomains } : {}),
         ...(resourceDomains.length > 0 ? { resourceDomains } : {}),
+        ...(imageDomains.length > 0 ? { imageDomains } : {}),
+        ...(fetchDomains.length > 0 ? { fetchDomains } : {}),
       };
     }
   }

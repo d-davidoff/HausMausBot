@@ -1,0 +1,31 @@
+# UI plugin capabilities
+
+A UI plugin runs in a sandboxed frame. Declare the capabilities it needs in its
+manifest and use `window.mausbot` (or `getMausbotBridge()` from `plugins/sdk`).
+The host checks the installed manifest and the current family member's access.
+
+- `uses: ["state"]` provides per-member, per-bot state. `pluginState.list(prefix)`
+  lists entries for the current plugin and scope.
+- `uses: ["shared-state"]` provides household state, isolated by plugin ID and
+  shared across bots. `sharedState.request({ action: "list" })` returns entries
+  with `key`, `value` and `version`; `get` takes a key and returns version `0`
+  when absent. `compare-and-set` takes `key`, `version` and `value` and fails
+  with a conflict if another writer changed the entry. `compare-and-set-many`
+  takes a `changes` array of those fields and commits all or none. Values are
+  JSON, at most 64 KiB each, with at most 200 keys and 700,000 bytes per plugin.
+- `network.fetchDomains` lists exact HTTPS origins for `network.read(urls)`.
+  It returns up to 10 pages with status, an optional redirect location and the
+  beginning of an HTML response. The host checks DNS addresses when connecting,
+  rejects private addresses and IP literals, and does not follow redirects.
+  A plugin must validate any redirect and request it separately. The host limits
+  reads to 50,000 bytes per page and may shorten the returned text to fit the
+  frame protocol.
+- `network.imageDomains` adds image origins to the frame's image policy without
+  granting script access to those origins. Existing `resourceDomains` grants
+  broader resource access.
+- `uses: ["video-embed"]` provides `videoEmbed.open(video)`. The host opens a
+  sandboxed player after a user action and validates the supplied source and
+  embed URL against supported Instagram and Facebook video formats. Unsupported
+  links should use `open` instead.
+
+Plugin state and household state survive plugin updates and removal.

@@ -1,0 +1,45 @@
+import { lookup as dnsLookup } from "node:dns";
+import { BlockList, isIP, type LookupFunction } from "node:net";
+import { Agent, fetch } from "undici";
+import { addressClass } from "../../electron/egress-addresses.mjs";
+
+const noneOwn = new BlockList();
+export const publicOnlyLookup = (resolve: LookupFunction = dnsLookup as LookupFunction): LookupFunction => (hostname, options, callback) => resolve(hostname, options, (error, address, family) => {
+  const addresses = typeof address === "string" ? [address] : (address ?? []).map((entry) => entry.address);
+  if (!error && addresses.some((entry) => !isIP(entry) || addressClass(entry, noneOwn) !== "public")) return callback(Object.assign(new Error("Private network address refused"), { code: "ENOTPUBLIC" }), "", 0);
+  return (callback as (...args: unknown[]) => void)(error, address, family);
+});
+const agent = new Agent({ connect: { lookup: publicOnlyLookup() }, headersTimeout: 5000, bodyTimeout: 5000 });
+const MAX_BYTES = 50_000;
+
+export async function readPluginPages(domains: string[], input: unknown): Promise<Array<{ url: string; status: number; location?: string; html?: string }>> {
+  if (!Array.isArray(input) || input.length < 1 || input.length > 10) throw new Error("Request one to ten URLs.");
+  const urls = input.map((item) => {
+    if (typeof item !== "string" || item.length > 2048) throw new Error("Invalid URL.");
+    const url = URL.parse(item);
+    if (!url || url.protocol !== "https:" || url.port || url.username || url.password || (isIP(url.hostname) !== 0 || url.hostname.startsWith("[")) || !domains.includes(url.origin)) throw new Error("Domain is not allowed for this plugin.");
+    return url.href;
+  });
+  return Promise.all(urls.map(async (url) => {
+    try {
+      const response = await fetch(url, { dispatcher: agent, redirect: "manual", headers: { accept: "text/html" }, signal: AbortSignal.timeout(6000) });
+      const status = response.status;
+      if (status >= 300 && status < 400) { const location = response.headers.get("location"); await response.body?.cancel(); return { url, status, ...(location && location.length <= 2048 ? { location } : {}) }; }
+      if (!response.ok || !response.headers.get("content-type")?.includes("text/html") || !response.body) { await response.body?.cancel(); return { url, status }; }
+      const reader = response.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      try {
+        while (size < MAX_BYTES) {
+          const part = await reader.read();
+          if (part.done) break;
+          const chunk = part.value.subarray(0, MAX_BYTES - size); chunks.push(chunk); size += chunk.length;
+        }
+        if (size >= MAX_BYTES) await reader.cancel();
+      } finally { reader.releaseLock(); }
+      let html = Buffer.concat(chunks).toString("utf8");
+      while (Buffer.byteLength(JSON.stringify(html)) > 40_000) html = html.slice(0, Math.floor(html.length * 0.75));
+      return { url, status, html };
+    } catch { return { url, status: 0 }; }
+  }));
+}

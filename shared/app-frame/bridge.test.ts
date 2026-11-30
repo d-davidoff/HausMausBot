@@ -88,6 +88,25 @@ function harness(doc: AppDocument = botDoc(), context: AppHostContext = { theme:
 const methods = (messages: JsonRpcMessage[]) => messages.flatMap((message) => ("method" in message ? [message.method] : []));
 
 describe("handshake", () => {
+  it("keeps background network reads from consuming the state request budget", async () => {
+    const plugin = harness({ ...botDoc(), messageId: "plugin:any", can: { ...botDoc().can, state: true } });
+    await plugin.connect();
+    for (let i = 0; i < 5; i++) expect((await plugin.request("mausbot/network/read", { urls: [] }))?.error).toBeUndefined();
+    for (let i = 0; i < 10; i++) expect((await plugin.request("mausbot/shared-state/request", { action: "list" }))?.error).toBeUndefined();
+    expect((await plugin.request("mausbot/shared-state/request", { action: "list" }))?.error?.code).toBe(RPC_HOST_REFUSED);
+  });
+  it("allows declared plugin video embeds only after interaction", async () => {
+    const plugin = harness({ ...botDoc(), messageId: "plugin:any", can: { ...botDoc().can, pluginVideoEmbed: true } });
+    await plugin.connect();
+    plugin.setEngaged(false);
+    expect((await plugin.request("mausbot/video-embed/open", { video: {} }))?.error?.code).toBe(RPC_HOST_REFUSED);
+    plugin.setEngaged(true);
+    await plugin.request("mausbot/video-embed/open", { video: {} });
+    expect(plugin.calls.rpc).toEqual([{ method: "mausbot/video-embed/open", params: { video: {} } }]);
+    const other = harness({ ...botDoc(), messageId: "plugin:other" });
+    await other.connect();
+    expect((await other.request("mausbot/video-embed/open", { video: {} }))?.error?.code).toBe(RPC_HOST_REFUSED);
+  });
   it("answers ui/initialize with the protocol, host, capabilities and context", async () => {
     const h = harness(mcpDoc());
     const answer = await h.request("ui/initialize", { appInfo: { name: "x", version: "1" }, appCapabilities: {}, protocolVersion: "2025-06-18" });

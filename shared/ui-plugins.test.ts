@@ -24,7 +24,9 @@ describe("ui interface plugin layout ids", () => {
   });
 
   it("exposes connector and photo-frame RPC methods alongside page RPC methods", () => {
-    expect(PLUGIN_RPC_METHODS).toEqual(["mausbot/connector/accounts", "mausbot/connector/call", "mausbot/photo-frame/request"]);
+    expect(PLUGIN_RPC_METHODS).toContain("mausbot/shared-state/request");
+    expect(PLUGIN_RPC_METHODS).toContain("mausbot/network/read");
+    expect(PLUGIN_RPC_METHODS).toContain("mausbot/video-embed/open");
     expect(UI_PLUGIN_RPC_METHODS).toContain("mausbot/state/get");
     expect(UI_PLUGIN_RPC_METHODS).toContain("mausbot/connector/call");
     expect(UI_PLUGIN_RPC_METHODS).toContain("mausbot/photo-frame/request");

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { BOT_HTML_CSP, mcpAppCsp } from "./csp.ts";
-import { botHtmlDocument, buildSrcdoc, CSP_META_PREFIX, mcpAppDocument, publishedBotHtml, stripDocumentPreamble } from "./document.ts";
+import { botHtmlDocument, buildSrcdoc, CSP_META_PREFIX, mcpAppDocument, pluginHtmlDocument, publishedBotHtml, stripDocumentPreamble } from "./document.ts";
 import { APP_HELPER_SOURCE, APP_ROOM_HELPER_SOURCE, APP_THEME_STYLE, PUBLISHED_PAGE_NO_BOT } from "./helper.ts";
 import { APP_POINT_SOURCE } from "./point.ts";
 
@@ -57,6 +57,15 @@ describe("buildSrcdoc", () => {
 });
 
 describe("documents", () => {
+  it("allows declared image domains without enabling scripts or frames", () => {
+    const exercise = pluginHtmlDocument({ pluginId: "home-exercise", html: "", uses: [], network: { imageDomains: ["https://fbcdn.net", "https://*.fbcdn.net", "https://*.cdninstagram.com"] } });
+    const other = pluginHtmlDocument({ pluginId: "other", html: "", uses: [] });
+    expect(exercise.csp).toContain("img-src data: blob: https://fbcdn.net https://*.fbcdn.net");
+    expect(exercise.csp).toContain("frame-src 'none'");
+    expect(exercise.csp.split("; ").find((part) => part.startsWith("script-src"))).not.toContain("fbcdn.net");
+    expect(exercise.network.resources).toContain("https://*.cdninstagram.com");
+    expect(other.csp).not.toContain("fbcdn.net");
+  });
   it("a bot page carries exactly the bot policy, its network set and no server calls", () => {
     const doc = botHtmlDocument({ messageId: "m1", rev: 2, html: "<!DOCTYPE html><html><body>hi</body></html>" });
     expect(doc).toMatchObject({ v: 1, messageId: "m1", rev: 2, csp: BOT_HTML_CSP });

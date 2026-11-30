@@ -7,6 +7,7 @@ import type { AppConfig } from "../config.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { createPluginConnectorGateway } from "../ui-plugins/connector-gateway.ts";
 import { UiPluginRegistry } from "../ui-plugins/registry.ts";
+import { openSharedPluginState } from "../ui-plugins/shared-state.ts";
 import { openPluginStateStore } from "../ui-plugins/state-store.ts";
 import { createUiPluginsRoutes } from "./ui-plugins.ts";
 
@@ -47,6 +48,7 @@ function createHarness(options: {
     requires?: { apps?: string[] };
   }>;
   relayResponse?: Record<string, unknown>;
+  accessibleBots?: string[];
 } = {}) {
   const sourceRoot = makeTempDir("omb-plugin-src-");
   const installRoot = makeTempDir("omb-plugin-inst-");
@@ -135,8 +137,9 @@ function createHarness(options: {
   const handler = createUiPluginsRoutes({
     registry,
     stateStore,
+    sharedState: openSharedPluginState(),
     connector,
-    canAccessBot: (_auth, botId) => botId === "bot-1",
+    canAccessBot: (_auth, botId) => (options.accessibleBots ?? ["bot-1"]).includes(botId),
   });
 
   const call = async (method: string, fullPath: string, body?: unknown, auth: RequestAuth = ownerAuth) => {
@@ -164,6 +167,51 @@ function createHarness(options: {
 }
 
 describe("ui plugins routes", () => {
+  it("shares versioned state across accounts and bots, scoped to each plugin", async () => {
+    const { call } = createHarness({ plugins: [
+      { id: "home-exercise", uses: ["state", "shared-state"], html: "exercise" },
+      { id: "other", uses: ["shared-state"], html: "other" },
+      { id: "denied", uses: ["state"], html: "denied" },
+    ], accessibleBots: ["bot-1", "bot-2"] });
+    for (const id of ["home-exercise", "other", "denied"]) await call("POST", `/api/ui-plugins/${id}/install`);
+    const path = "/api/bots/bot-1/ui-plugins/home-exercise/rpc";
+    const request = (params: object) => ({ method: "mausbot/shared-state/request", params });
+    expect(await call("POST", path, request({ action: "compare-and-set", key: "challenge:1", version: 0, value: { count: 1 } }))).toMatchObject({ status: 200 });
+    const anotherUser = { kind: "session", scopes: ["client"], session: { userId: "someone-else" } } as unknown as RequestAuth;
+    expect(await call("POST", "/api/bots/bot-2/ui-plugins/home-exercise/rpc", request({ action: "get", key: "challenge:1" }), anotherUser)).toMatchObject({ status: 200, body: { value: { count: 1 }, version: 1 } });
+    expect(await call("POST", path, request({ action: "compare-and-set", key: "challenge:1", version: 0, value: { count: 2 } }))).toMatchObject({ status: 409 });
+    expect(await call("POST", "/api/bots/bot-1/ui-plugins/other/rpc", request({ action: "list" }))).toMatchObject({ status: 200, body: { entries: [] } });
+    expect(await call("POST", "/api/bots/bot-1/ui-plugins/denied/rpc", request({ action: "list" }))).toMatchObject({ status: 403 });
+    expect(await call("POST", "/api/bots/bot-3/ui-plugins/home-exercise/rpc", request({ action: "list" }))).toMatchObject({ status: 403 });
+    expect(await call("POST", path, request({ action: "list" }), serviceAuth)).toMatchObject({ status: 403 });
+  });
+  it("keeps saved exercise videos scoped to a user and bot and restricts inspection", async () => {
+    const { call } = createHarness({ plugins: [
+      { id: "home-exercise", uses: ["state"], html: "exercise" },
+      { id: "other", uses: [], html: "other" },
+    ] });
+    await call("POST", "/api/ui-plugins/home-exercise/install");
+    await call("POST", "/api/ui-plugins/other/install");
+    const path = "/api/bots/bot-1/ui-plugins/home-exercise/rpc";
+    const value = { url: "https://www.instagram.com/reel/custom/", title: "Stretch" };
+    expect(await call("POST", path, { method: "mausbot/state/set", params: { key: "video:custom", value } })).toMatchObject({ status: 200 });
+    expect(await call("POST", path, { method: "mausbot/state/get", params: { key: "video:custom" } })).toMatchObject({ status: 200, body: { value } });
+    const anotherUser = { kind: "session", scopes: ["client"], session: { userId: "someone-else" } } as unknown as RequestAuth;
+    expect(await call("POST", path, { method: "mausbot/state/get", params: { key: "video:custom" } }, anotherUser)).toMatchObject({ status: 200, body: {} });
+    expect(await call("POST", path, { method: "mausbot/plugin-state/list", params: { prefix: "video:" } })).toMatchObject({ status: 200, body: { entries: [{ key: "video:custom", value }] } });
+  });
+  it("keeps the installed bundle until the available version is installed", async () => {
+    const { call, sourceRoot } = createHarness({ plugins: [{ id: "home-exercise", uses: [], html: "old bundle" }] });
+    await call("POST", "/api/ui-plugins/home-exercise/install");
+    const dir = join(sourceRoot, "home-exercise");
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify({ v: 1, id: "home-exercise", version: "0.2.0", name: "Home Exercise", description: "Test plugin", entry: "dist/index.html", uses: [] }));
+    writeFileSync(join(dir, "dist", "index.html"), "new bundle");
+    const catalog = await call("GET", "/api/ui-plugins");
+    expect(catalog.body.plugins).toMatchObject([{ id: "home-exercise", version: "0.2.0", installedVersion: "0.1.0" }]);
+    expect((await call("GET", "/api/ui-plugins/home-exercise/document?botId=bot-1")).body.srcdoc).toContain("old bundle");
+    await call("POST", "/api/ui-plugins/home-exercise/install");
+    expect((await call("GET", "/api/ui-plugins/home-exercise/document?botId=bot-1")).body.srcdoc).toContain("new bundle");
+  });
   it.skipIf(process.platform === "win32")("refuses a plugin entry that links outside its directory", async () => {
     const { call, sourceRoot } = createHarness();
     const entry = join(sourceRoot, "notion", "dist", "index.html");

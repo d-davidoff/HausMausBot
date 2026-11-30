@@ -365,6 +365,12 @@ const helperSource = (room: boolean) => `(function () {
   api.photoFrame = {
     request: function (params) { return call("mausbot/photo-frame/request", params); }
   };
+  api.pluginState = { list: function (prefix) { return call("mausbot/plugin-state/list", { prefix: String(prefix) }); } };
+  api.network = { read: function (urls) { return call("mausbot/network/read", { urls: urls }); } };
+  api.sharedState = {
+    request: function (params) { return call("mausbot/shared-state/request", params); }
+  };
+  api.videoEmbed = { open: function (video) { return call("mausbot/video-embed/open", { video: video }); } };
   Object.defineProperty(window, "mausbot", { value: api, enumerable: true });
 })();`;
 

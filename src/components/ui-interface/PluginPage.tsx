@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 
 import { appCatalogMemory } from "@/lib/app-catalog-cache";
+import { t } from "@/lib/i18n";
 import { connectorStatusMemory, preloadConnectedApps } from "@/lib/connected-apps";
 import { accountToReconnect, hasActiveConnection } from "@/lib/connector-status";
 import { ApiError, api } from "@/state/api";
@@ -9,15 +10,18 @@ import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import type { AppDocument } from "../../../shared/app";
 import {
   RPC_HOST_REFUSED,
+  VIDEO_EMBED_RPC,
   type AppRpcMethod,
   type PageRpcMethod,
   type PluginRpcMethod,
 } from "../../../shared/app-frame/bridge";
-import type { UiPluginInstallResponse } from "../../../shared/ui-plugins";
+import type { UiPluginInstallResponse, UiPluginsCatalogResponse } from "../../../shared/ui-plugins";
 import { AppTileView, type AppTileActions } from "../AppTile";
 import { AppFrame, type AppFrameHandle } from "../app/AppFrame";
 import { OFFLINE_ERROR, type AppRpcOutcome } from "../app/app-api";
 import type { ToolkitCard } from "../ServiceIcon";
+import { validatePluginVideo, type PluginVideo } from "../../../shared/plugin-video";
+import { VideoEmbedPlayer } from "./VideoEmbedPlayer";
 
 interface PluginLoadError {
   code?: string;
@@ -62,6 +66,9 @@ export function PluginPage({ botId, pluginId }: { botId: string; pluginId: strin
     missing: { slug: string; reconnect: boolean } | null;
   }>({ key: "", checked: false, missing: null });
   const [reloadTick, setReloadTick] = useState(0);
+  const [availableVersion, setAvailableVersion] = useState<string | null>(null);
+  const [playing, setPlaying] = useState<PluginVideo | null>(null);
+  useEffect(() => { setPlaying(null); }, [botId, pluginId]);
 
   const inspectConnectors = useCallback(
     (
@@ -121,6 +128,17 @@ export function PluginPage({ botId, pluginId }: { botId: string; pluginId: strin
     return () => controller.abort();
   }, [loadDocument, reloadTick]);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    setAvailableVersion(null);
+    void api<UiPluginsCatalogResponse>("/api/ui-plugins", { signal: controller.signal }).then((result) => {
+      if (controller.signal.aborted || !Array.isArray(result.plugins)) return;
+      const item = result.plugins.find((entry) => entry.id === pluginId);
+      if (item?.installed && item.installedVersion && item.version !== item.installedVersion) setAvailableVersion(item.version);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [pluginId, reloadTick]);
+
   const requiredConnectors = useMemo(() => doc?.can.pluginConnectors ?? [], [doc]);
   const connectorsKey = `${pluginId}:${requiredConnectors.join("\0")}`;
 
@@ -167,6 +185,12 @@ export function PluginPage({ botId, pluginId }: { botId: string; pluginId: strin
       method: AppRpcMethod | PageRpcMethod | PluginRpcMethod,
       params: Record<string, unknown>,
     ): Promise<AppRpcOutcome> => {
+      if (method === VIDEO_EMBED_RPC) {
+        const video = doc?.can.pluginVideoEmbed ? validatePluginVideo(params.video) : null;
+        if (!video) return { ok: false, status: 400, error: { code: RPC_HOST_REFUSED, message: "Video is not in the exercise catalog." } };
+        setPlaying(video);
+        return { ok: true, result: {} };
+      }
       try {
         const result = await api<unknown>(
           `/api/bots/${encodeURIComponent(botId)}/ui-plugins/${encodeURIComponent(pluginId)}/rpc`,
@@ -192,7 +216,7 @@ export function PluginPage({ botId, pluginId }: { botId: string; pluginId: strin
         };
       }
     },
-    [botId, pluginId],
+    [botId, pluginId, doc],
   );
 
   const openApps = () => dispatch({ type: "togglePlugins", open: true, surface: "apps" });
@@ -294,20 +318,31 @@ export function PluginPage({ botId, pluginId }: { botId: string; pluginId: strin
   if (!doc) return null;
 
   return (
-    <div data-ui-interface-layout={`plugin:${pluginId}`} className="h-full w-full">
-      <AppFrame
-        doc={doc}
-        botId={botId}
-        threadId={`plugin:${pluginId}`}
-        title={pluginId}
-        height={600}
-        fill
-        handle={frameHandle}
-        onHeight={doNothing}
-        onProblem={doNothing}
-        onTeardownRequested={doNothing}
-        callRpc={callPluginRpc}
-      />
+    <div data-ui-interface-layout={`plugin:${pluginId}`} className="flex h-full w-full flex-col">
+      {availableVersion && (
+        <div role="status" className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-hairline px-4 py-2 text-[13px] text-ink-secondary">
+          <span>{t("botPanel.uiInterface.pluginVersionAvailable", { version: availableVersion })}</span>
+          <button type="button" className="ui-button ui-button-md" disabled={installing} onClick={() => void installAndReload()}>
+            {installing ? t("botPanel.uiInterface.pluginInstalling") : t("botPanel.uiInterface.pluginInstallVersion")}
+          </button>
+        </div>
+      )}
+      <div className="min-h-0 flex-1">
+        <AppFrame
+          doc={doc}
+          botId={botId}
+          threadId={`plugin:${pluginId}`}
+          title={pluginId}
+          height={600}
+          fill
+          handle={frameHandle}
+          onHeight={doNothing}
+          onProblem={doNothing}
+          onTeardownRequested={doNothing}
+          callRpc={callPluginRpc}
+        />
+      </div>
+      {playing && <VideoEmbedPlayer video={playing} onClose={() => setPlaying(null)} />}
     </div>
   );
 }

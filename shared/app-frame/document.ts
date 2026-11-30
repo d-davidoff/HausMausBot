@@ -3,7 +3,7 @@
 // which already sits in the head the parser opened for it.
 import type { AppCan, AppConnectorUse, AppDocument, AppToolDefinition, AppToolResult, AppUse } from "../app.ts";
 import { pluginConnectorSlugs, type UiPluginManifest, type UiPluginUse } from "../ui-plugins.ts";
-import { BOT_HTML_CSP, BOT_HTML_NETWORK, folderPageCsp, folderPageNetwork, mcpAppCsp, mcpAppNetwork } from "./csp.ts";
+import { BOT_HTML_CSP, BOT_HTML_NETWORK, folderPageCsp, folderPageNetwork, filterAppDomains, mcpAppCsp, mcpAppNetwork } from "./csp.ts";
 import { APP_HELPER_SOURCE, APP_ROOM_HELPER_SOURCE, APP_THEME_STYLE, PUBLISHED_PAGE_NO_BOT } from "./helper.ts";
 import { jsxPageHtml } from "./jsx-page.ts";
 import { APP_POINT_SOURCE } from "./point.ts";
@@ -122,7 +122,10 @@ export function pluginHtmlDocument(input: {
   uses: readonly UiPluginUse[];
   network?: UiPluginManifest["network"];
 }): AppDocument {
-  const { csp, network } = mcpAppNetwork(input.network ?? {}, false);
+  const base = mcpAppNetwork(input.network ?? {}, false);
+  const imageDomains = filterAppDomains(input.network?.imageDomains, { websockets: false, loopback: false }).kept;
+  const csp = imageDomains.length ? base.csp.replace("img-src data: blob:", `img-src data: blob: ${imageDomains.join(" ")}`) : base.csp;
+  const network = { ...base.network, resources: [...base.network.resources, ...imageDomains] };
   const connectors = pluginConnectorSlugs(input.uses);
   return {
     v: 1,
@@ -137,7 +140,8 @@ export function pluginHtmlDocument(input: {
       message: false,
       openLinks: true,
       modelContext: false,
-      ...(input.uses.includes("state") ? { state: true } : {}),
+      ...((input.uses.includes("state") || input.uses.includes("shared-state")) ? { state: true } : {}),
+      ...(input.uses.includes("video-embed") ? { pluginVideoEmbed: true } : {}),
       ...(connectors.length > 0 ? { pluginConnectors: connectors } : {}),
     },
   };

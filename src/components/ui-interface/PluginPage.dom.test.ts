@@ -62,6 +62,7 @@ vi.mock("../app/AppFrame", () => ({
 
 import { setRelayLink } from "@/lib/relay-server";
 import { PluginPage } from "./PluginPage";
+import { videos } from "../../../plugins/home-exercise/src/videos";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -85,6 +86,66 @@ afterEach(() => {
   fixture.mountedFrames.length = 0;
   setRelayLink(null);
   document.body.innerHTML = "";
+});
+
+it("opens supported videos in a host-owned player and supports the platform-only fallback", async () => {
+  setRelayLink({ close: () => undefined, fetch: async (path) => {
+    if (path === "/api/ui-plugins/home-exercise/document?botId=bot-1") return jsonResponse({ v: 1, messageId: "plugin:home-exercise", rev: 1, srcdoc: "", csp: "", network: { connect: [], resources: [] }, can: { pluginVideoEmbed: true } });
+    return jsonResponse({ plugins: [] });
+  } });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  await act(async () => root.render(createElement(PluginPage, { botId: "bot-1", pluginId: "home-exercise" })));
+  await flush();
+  const rpc = fixture.mountedFrames.at(-1)!.callRpc!;
+  let rejected: unknown;
+  await act(async () => { rejected = await rpc("mausbot/video-embed/open", { video: { url: "https://example.com/" } }); });
+  expect(rejected).toMatchObject({ ok: false });
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  await act(async () => { await rpc("mausbot/video-embed/open", { video: videos[0] }); });
+  const frame = document.querySelector('div[role="dialog"] iframe') as HTMLIFrameElement;
+  expect(frame.src).toBe(videos[0]!.embedUrl);
+  expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-same-origin allow-presentation");
+  await act(async () => { (document.querySelector('[aria-label="Close video"]') as HTMLButtonElement).click(); });
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  await act(async () => { await rpc("mausbot/video-embed/open", { video: { title: "Custom", platform: "Instagram", url: "https://www.instagram.com/reel/Custom123/", embedUrl: "https://www.instagram.com/reel/Custom123/embed/" } }); });
+  expect((document.querySelector('div[role="dialog"] iframe') as HTMLIFrameElement).src).toBe("https://www.instagram.com/reel/Custom123/embed/");
+  await act(async () => { (document.querySelector('[aria-label="Close video"]') as HTMLButtonElement).click(); });
+  const externalOnly = videos.find((video) => video.embedUrl === null)!;
+  await act(async () => { await rpc("mausbot/video-embed/open", { video: externalOnly }); });
+  expect(document.querySelector('div[role="dialog"] iframe')).toBeNull();
+  expect(document.body.textContent).toContain("Watch this video on Facebook.");
+  expect(document.body.textContent).toContain("Open in Facebook");
+  await act(async () => root.unmount());
+});
+
+it("offers to install a newer plugin bundle and reloads its document", async () => {
+  let installed = false;
+  let documents = 0;
+  setRelayLink({ close: () => undefined, fetch: async (path, request) => {
+    if (path === "/api/ui-plugins") return jsonResponse({ plugins: [{ id: "home-exercise", version: "0.2.0", installed: true, installedVersion: installed ? "0.2.0" : "0.1.0" }] });
+    if (path === "/api/ui-plugins/home-exercise/install" && request?.method === "POST") { installed = true; return jsonResponse({ plugin: {} }); }
+    if (path === "/api/ui-plugins/home-exercise/document?botId=bot-1") {
+      documents++;
+      return jsonResponse({ v: 1, messageId: "plugin:home-exercise", rev: 1, srcdoc: installed ? "new" : "old", csp: "", network: { connect: [], resources: [] }, can: {} });
+    }
+    return jsonResponse({}, 404);
+  } });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  await act(async () => root.render(createElement(PluginPage, { botId: "bot-1", pluginId: "home-exercise" })));
+  await flush();
+  expect(host.textContent).toContain("Version 0.2.0 is available.");
+  const update = [...host.querySelectorAll("button")].find((button) => button.textContent === "Install available version")!;
+  await act(async () => update.click());
+  await flush();
+  expect(installed).toBe(true);
+  expect(documents).toBe(2);
+  expect(host.textContent).not.toContain("Version 0.2.0 is available.");
+  expect(fixture.mountedFrames.at(-1)?.doc).toMatchObject({ srcdoc: "new" });
+  await act(async () => root.unmount());
 });
 
 it("loads plugin document, prompts to connect missing connector, and mounts AppFrame with plugin RPC when connected", async () => {
