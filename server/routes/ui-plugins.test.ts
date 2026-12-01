@@ -46,6 +46,7 @@ function createHarness(options: {
     uses: string[];
     html?: string;
     requires?: { apps?: string[] };
+    connectorTools?: Record<string, string[]>;
   }>;
   relayResponse?: Record<string, unknown>;
   accessibleBots?: string[];
@@ -78,6 +79,7 @@ function createHarness(options: {
         entry: "dist/index.html",
         ...(spec.requires ? { requires: spec.requires } : {}),
         uses: spec.uses,
+        ...(spec.connectorTools ? { connectorTools: spec.connectorTools } : {}),
       }),
     );
     if (spec.html) {
@@ -340,6 +342,23 @@ describe("ui plugins routes", () => {
     ]);
 
     expect(await call("GET", "/api/ui-plugins", undefined, serviceAuth)).toMatchObject({ status: 403 });
+  });
+
+  it("only calls tools declared by a plugin with a tool allowlist", async () => {
+    const { call, connectorCalls } = createHarness({ plugins: [{
+      id: "notion", uses: ["connector:notion"], html: "<html></html>",
+      connectorTools: { notion: ["NOTION_SEARCH_NOTION_PAGE"] },
+    }] });
+    await call("POST", "/api/ui-plugins/notion/install");
+    expect(await call("POST", "/api/bots/bot-1/ui-plugins/notion/rpc", {
+      method: "mausbot/connector/call",
+      params: { app: "notion", tool: "NOTION_SEARCH_NOTION_PAGE", accountId: "acc-notion-1" },
+    })).toMatchObject({ status: 200 });
+    expect(await call("POST", "/api/bots/bot-1/ui-plugins/notion/rpc", {
+      method: "mausbot/connector/call",
+      params: { app: "notion", tool: "NOTION_DELETE_PAGE" },
+    })).toMatchObject({ status: 403 });
+    expect(connectorCalls).toHaveLength(1);
   });
 
   it("surfaces response_too_large when Composio returns data_preview", async () => {

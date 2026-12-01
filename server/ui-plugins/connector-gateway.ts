@@ -198,6 +198,9 @@ export function createPluginConnectorGateway(deps: ConnectorGatewayDeps) {
       if (!isValidConnectorToolName(tool)) {
         return refuse(400, "A valid connector tool name is required.", RPC_INVALID_PARAMS);
       }
+      if (input.manifest.connectorTools && !input.manifest.connectorTools[app]?.includes(tool)) {
+        return refuse(403, `Plugin "${input.manifest.id}" did not declare tool "${tool}".`);
+      }
       if (!toolMatchesAppSlug(tool, app)) {
         return refuse(403, `Tool "${tool}" does not belong to connector "${app}".`);
       }

@@ -28,6 +28,7 @@ export interface UiPluginManifest {
     apps?: string[];
   };
   uses: UiPluginUse[];
+  connectorTools?: Record<string, string[]>;
   network?: {
     connectDomains?: string[];
     resourceDomains?: string[];
@@ -192,6 +193,19 @@ export function parseUiPluginManifest(
   }
 
   let network: UiPluginManifest["network"];
+  let connectorTools: UiPluginManifest["connectorTools"];
+  if (raw.connectorTools !== undefined) {
+    if (!isRecord(raw.connectorTools)) return { ok: false, error: "Plugin connectorTools must be an object." };
+    connectorTools = {};
+    for (const [app, tools] of Object.entries(raw.connectorTools)) {
+      if (!CONNECTOR_SLUG_PATTERN.test(app) || !uses.includes(`connector:${app}`) ||
+          !Array.isArray(tools) || tools.length === 0 || tools.length > 24 ||
+          tools.some((tool) => !isValidConnectorToolName(tool))) {
+        return { ok: false, error: "Plugin connectorTools must list valid tools for a declared connector." };
+      }
+      connectorTools[app] = [...new Set(tools as string[])];
+    }
+  }
   if (raw.network !== undefined) {
     if (!isRecord(raw.network)) return { ok: false, error: "Plugin network must be an object." };
     const parseDomains = (list: unknown): string[] | null => {
@@ -231,6 +245,7 @@ export function parseUiPluginManifest(
       ...(icon ? { icon } : {}),
       ...(requires ? { requires } : {}),
       uses,
+      ...(connectorTools ? { connectorTools } : {}),
       ...(network ? { network } : {}),
     },
   };

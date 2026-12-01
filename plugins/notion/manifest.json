@@ -1,7 +1,7 @@
 {
   "v": 1,
   "id": "notion",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "name": "Notion",
   "description": "Display and browse a Notion page.",
   "entry": "dist/index.html",
@@ -12,6 +12,9 @@
     "state",
     "connector:notion"
   ],
+  "connectorTools": {
+    "notion": ["NOTION_SEARCH_NOTION_PAGE", "NOTION_FETCH_ROW", "NOTION_RETRIEVE_PAGE", "NOTION_FETCH_BLOCK_CONTENTS"]
+  },
   "network": {
     "resourceDomains": [
       "https://*.amazonaws.com",
