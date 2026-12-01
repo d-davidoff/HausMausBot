@@ -17,7 +17,7 @@ const LISTED_FROM = 1000;
 
 const LINES: Record<string, number> = {
   "server/index.ts": 15258,
-  "src/state/store.tsx": 3352,
+  "src/state/store.tsx": 3353,
   "electron/main.mjs": 3124,
   "server/store.ts": 2260,
   "src/components/Sidebar.tsx": 1657,
@@ -33,7 +33,7 @@ const LINES: Record<string, number> = {
   "src/components/LocalComputerSection.tsx": 1437,
   "src/components/CursorAvatar.tsx": 1064,
   "server/skills.ts": 1379,
-  "server/vps-computer.ts": 1283,
+  "server/vps-computer.ts": 1280,
   "scripts/mcp-server.ts": 1403,
   "server/boat.ts": 1253,
   "server/plan-usage.ts": 1039,
