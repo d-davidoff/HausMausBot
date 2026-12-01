@@ -19,7 +19,7 @@ describe("exercise links", () => {
     expect(shareVideoUrl("https://fb.watch/abc_123/")).toBeTruthy();
     expect(shareVideoUrl("https://fb.watch.evil.example/abc")).toBeNull();
     expect(exerciseVideo("https://instagram.com/reel/example/?utm_source=x")?.embedUrl).toBe("https://www.instagram.com/reel/example/embed/");
-    expect(exerciseVideo("https://www.facebook.com/reel/1769787580877366")?.embedUrl).toBeNull();
+    expect(exerciseVideo("https://www.facebook.com/reel/12345")?.embedUrl).toContain("facebook.com/plugins/video.php");
   });
 
   it("recognizes Instagram post and reel URLs with the same shortcode as duplicates", () => {

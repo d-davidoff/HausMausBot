@@ -12,6 +12,17 @@ export const publicOnlyLookup = (resolve: LookupFunction = dnsLookup as LookupFu
 const agent = new Agent({ connect: { lookup: publicOnlyLookup() }, headersTimeout: 5000, bodyTimeout: 5000 });
 const MAX_BYTES = 50_000;
 
+export function limitPageText(input: string): string {
+  if (Buffer.byteLength(JSON.stringify(input)) <= 40_000) return input;
+  let low = 0, high = input.length;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (Buffer.byteLength(JSON.stringify(input.slice(0, middle))) <= 40_000) low = middle;
+    else high = middle - 1;
+  }
+  return input.slice(0, low);
+}
+
 export async function readPluginPages(domains: string[], input: unknown): Promise<Array<{ url: string; status: number; location?: string; html?: string }>> {
   if (!Array.isArray(input) || input.length < 1 || input.length > 10) throw new Error("Request one to ten URLs.");
   const urls = input.map((item) => {
@@ -37,8 +48,7 @@ export async function readPluginPages(domains: string[], input: unknown): Promis
         }
         if (size >= MAX_BYTES) await reader.cancel();
       } finally { reader.releaseLock(); }
-      let html = Buffer.concat(chunks).toString("utf8");
-      while (Buffer.byteLength(JSON.stringify(html)) > 40_000) html = html.slice(0, Math.floor(html.length * 0.75));
+      const html = limitPageText(Buffer.concat(chunks).toString("utf8"));
       return { url, status, html };
     } catch { return { url, status: 0 }; }
   }));

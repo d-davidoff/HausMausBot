@@ -11,6 +11,7 @@ import type { AppDocument } from "../../../shared/app";
 import {
   RPC_HOST_REFUSED,
   VIDEO_EMBED_RPC,
+  PLUGIN_VIEW_RPC,
   type AppRpcMethod,
   type PageRpcMethod,
   type PluginRpcMethod,
@@ -55,6 +56,7 @@ export function PluginPage({ botId, pluginId }: { botId: string; pluginId: strin
   const dispatch = useStoreDispatch();
   const pluginsOpen = useStoreSelector((state) => state.pluginsOpen);
   const frameHandle = useRef<AppFrameHandle | null>(null);
+  const modalDialogRef = useRef<HTMLDivElement>(null);
 
   const [doc, setDoc] = useState<AppDocument | null>(null);
   const [loading, setLoading] = useState(true);
@@ -67,8 +69,27 @@ export function PluginPage({ botId, pluginId }: { botId: string; pluginId: strin
   }>({ key: "", checked: false, missing: null });
   const [reloadTick, setReloadTick] = useState(0);
   const [availableVersion, setAvailableVersion] = useState<string | null>(null);
-  const [playing, setPlaying] = useState<PluginVideo | null>(null);
-  useEffect(() => { setPlaying(null); }, [botId, pluginId]);
+  const [modalView, setModalView] = useState(false);
+  const [playing, setPlaying] = useState<{ video: PluginVideo; actions: Array<{ id: string; label: string }>; suspended?: boolean } | null>(null);
+  const playerResult = useRef<((result: AppRpcOutcome) => void) | null>(null);
+  const closePlayer = useCallback((action?: string) => {
+    if (!action || !doc?.can.pluginModalView) setPlaying(null);
+    else setPlaying((current) => (current ? { ...current, suspended: true } : null));
+    playerResult.current?.({ ok: true, result: action ? { action } : { dismissed: true } });
+    playerResult.current = null;
+  }, [doc]);
+  useEffect(() => {
+    setPlaying(null); setModalView(false);
+    return () => { playerResult.current?.({ ok: true, result: { dismissed: true } }); playerResult.current = null; };
+  }, [botId, pluginId]);
+  useEffect(() => {
+    if (!modalView) return;
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (modalDialogRef.current && !modalDialogRef.current.contains(document.activeElement)) {
+      (frameHandle.current?.iframe ?? modalDialogRef.current).focus();
+    }
+    return () => { previousFocus?.focus(); };
+  }, [modalView]);
 
   const inspectConnectors = useCallback(
     (
@@ -185,11 +206,27 @@ export function PluginPage({ botId, pluginId }: { botId: string; pluginId: strin
       method: AppRpcMethod | PageRpcMethod | PluginRpcMethod,
       params: Record<string, unknown>,
     ): Promise<AppRpcOutcome> => {
+      if (method === PLUGIN_VIEW_RPC) {
+        if (!doc?.can.pluginModalView || (params.mode !== "modal" && params.mode !== "inline")) return { ok: false, status: 400, error: { code: RPC_HOST_REFUSED, message: "This plugin cannot change view mode." } };
+        setModalView(params.mode === "modal");
+        if (params.mode === "inline") {
+          if (params.returnToPlayer === true && playing) {
+            setPlaying((current) => (current ? { ...current, suspended: false } : null));
+            return new Promise<AppRpcOutcome>((resolve) => { playerResult.current = resolve; });
+          }
+          setPlaying(null);
+        }
+        return { ok: true, result: {} };
+      }
       if (method === VIDEO_EMBED_RPC) {
         const video = doc?.can.pluginVideoEmbed ? validatePluginVideo(params.video) : null;
         if (!video) return { ok: false, status: 400, error: { code: RPC_HOST_REFUSED, message: "Video is not in the exercise catalog." } };
-        setPlaying(video);
-        return { ok: true, result: {} };
+        const actions = params.actions;
+        if (actions !== undefined && (!Array.isArray(actions) || actions.length > 2 || actions.some((action) => !action || typeof action !== "object" || typeof action.id !== "string" || !/^[a-z0-9-]{1,32}$/.test(action.id) || typeof action.label !== "string" || !action.label.trim() || action.label.length > 48))) return { ok: false, status: 400, error: { code: RPC_HOST_REFUSED, message: "Invalid video actions." } };
+        playerResult.current?.({ ok: true, result: { dismissed: true } });
+        setPlaying({ video, actions: (actions ?? []) as Array<{ id: string; label: string }> });
+        if (!actions?.length) return { ok: true, result: {} };
+        return new Promise<AppRpcOutcome>((resolve) => { playerResult.current = resolve; });
       }
       try {
         const result = await api<unknown>(
@@ -216,7 +253,7 @@ export function PluginPage({ botId, pluginId }: { botId: string; pluginId: strin
         };
       }
     },
-    [botId, pluginId, doc],
+    [botId, pluginId, doc, playing],
   );
 
   const openApps = () => dispatch({ type: "togglePlugins", open: true, surface: "apps" });
@@ -318,8 +355,25 @@ export function PluginPage({ botId, pluginId }: { botId: string; pluginId: strin
   if (!doc) return null;
 
   return (
-    <div data-ui-interface-layout={`plugin:${pluginId}`} className="flex h-full w-full flex-col">
-      {availableVersion && (
+    <div data-ui-interface-layout={`plugin:${pluginId}`} data-plugin-modal-view={modalView ? "" : undefined} className="flex h-full w-full flex-col">
+      <div
+        className={modalView ? "ui-scrim fixed inset-0 z-50 flex items-center justify-center p-4" : "flex min-h-0 flex-1 flex-col"}
+        onMouseDown={modalView ? (event) => { if (event.target === event.currentTarget) (frameHandle.current?.iframe ?? modalDialogRef.current)?.focus(); } : undefined}
+      >
+      <div
+        ref={modalDialogRef}
+        role={modalView ? "dialog" : undefined}
+        aria-modal={modalView || undefined}
+        aria-label={modalView ? t("botPanel.uiInterface.pluginDialog") : undefined}
+        tabIndex={modalView ? -1 : undefined}
+        onKeyDown={modalView ? (event) => {
+          if (event.key !== "Tab") return;
+          event.preventDefault();
+          (frameHandle.current?.iframe ?? modalDialogRef.current)?.focus();
+        } : undefined}
+        className={modalView ? "ui-modal flex h-[min(560px,calc(100dvh-32px))] w-full max-w-3xl flex-col overflow-hidden outline-none" : "flex min-h-0 flex-1 flex-col"}
+      >
+      {!modalView && availableVersion && (
         <div role="status" className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-hairline px-4 py-2 text-[13px] text-ink-secondary">
           <span>{t("botPanel.uiInterface.pluginVersionAvailable", { version: availableVersion })}</span>
           <button type="button" className="ui-button ui-button-md" disabled={installing} onClick={() => void installAndReload()}>
@@ -342,7 +396,9 @@ export function PluginPage({ botId, pluginId }: { botId: string; pluginId: strin
           callRpc={callPluginRpc}
         />
       </div>
-      {playing && <VideoEmbedPlayer video={playing} onClose={() => setPlaying(null)} />}
+      </div>
+      </div>
+      {playing && <VideoEmbedPlayer video={playing.video} actions={playing.actions} hidden={modalView || Boolean(playing.suspended)} onClose={() => closePlayer()} onAction={closePlayer} />}
     </div>
   );
 }

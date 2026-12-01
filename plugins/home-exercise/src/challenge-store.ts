@@ -49,8 +49,8 @@ export async function completeChallenge(challenge: Challenge, date: string, comp
   const key = PREFIX + challenge.id;
   const version = versions.get(key);
   if (version === undefined) throw new Error("Challenge unavailable");
-  const today = dayInZone(challenge.timeZone);
-  if (date !== today || today < challenge.startDate || today >= addDays(challenge.startDate, challenge.days)) throw new Error("Only today's session can be updated");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || addDays(date, 0) !== date || date < challenge.startDate || date >= addDays(challenge.startDate, challenge.days)) throw new Error("Date is outside the challenge");
+  if (date > dayInZone(challenge.timeZone)) throw new Error("Future days cannot be updated");
   const completedDates = challenge.completedDates.filter((entry) => entry !== date);
   if (completed) completedDates.push(date);
   const updated = { ...challenge, completedDates: completedDates.sort() };

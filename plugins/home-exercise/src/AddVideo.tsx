@@ -51,7 +51,7 @@ export function AddVideo({ existing, onSave, onCancel }: { existing: SavedVideo[
   return <form onSubmit={(event) => void (candidate ? save(event) : inspect(event))} className="flex flex-col gap-3 rounded-xl border border-hairline p-4">
     <h3 className="text-[15px] font-semibold">Add video</h3>
     <label className="flex flex-col gap-1 text-[13px] text-ink-secondary">Instagram or Facebook video link
-      <input type="url" required value={url} disabled={busy || candidate !== null} onChange={(event) => setUrl(event.target.value)} className={control} />
+      <input type="url" autoFocus required value={url} disabled={busy || candidate !== null} onChange={(event) => setUrl(event.target.value)} className={control} />
     </label>
     {candidate && <>
       {candidate.thumbnail && <img src={candidate.thumbnail} alt="" referrerPolicy="no-referrer" className="aspect-square w-32 rounded-lg object-cover" />}

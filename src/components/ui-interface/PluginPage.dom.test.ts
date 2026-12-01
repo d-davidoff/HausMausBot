@@ -112,11 +112,74 @@ it("opens supported videos in a host-owned player and supports the platform-only
   await act(async () => { await rpc("mausbot/video-embed/open", { video: { title: "Custom", platform: "Instagram", url: "https://www.instagram.com/reel/Custom123/", embedUrl: "https://www.instagram.com/reel/Custom123/embed/" } }); });
   expect((document.querySelector('div[role="dialog"] iframe') as HTMLIFrameElement).src).toBe("https://www.instagram.com/reel/Custom123/embed/");
   await act(async () => { (document.querySelector('[aria-label="Close video"]') as HTMLButtonElement).click(); });
-  const externalOnly = videos.find((video) => video.embedUrl === null)!;
+  const externalOnly = { title: "Facebook video", platform: "Facebook", url: "https://www.facebook.com/reel/12345", embedUrl: null };
   await act(async () => { await rpc("mausbot/video-embed/open", { video: externalOnly }); });
   expect(document.querySelector('div[role="dialog"] iframe')).toBeNull();
   expect(document.body.textContent).toContain("Watch this video on Facebook.");
   expect(document.body.textContent).toContain("Open in Facebook");
+  await act(async () => root.unmount());
+});
+
+it("returns a selected player action to the plugin", async () => {
+  setRelayLink({ close: () => undefined, fetch: async (path) => path.includes("/document?")
+    ? jsonResponse({ v: 1, messageId: "plugin:home-exercise", rev: 1, srcdoc: "", csp: "", network: { connect: [], resources: [] }, can: { pluginVideoEmbed: true } })
+    : jsonResponse({ plugins: [] }) });
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  await act(async () => root.render(createElement(PluginPage, { botId: "bot-1", pluginId: "home-exercise" })));
+  await flush();
+  let pending!: Promise<unknown>;
+  await act(async () => { pending = fixture.mountedFrames.at(-1)!.callRpc!("mausbot/video-embed/open", { video: videos[0], actions: [{ id: "challenge", label: "Create challenge" }] }); });
+  const action = [...document.querySelectorAll("button")].find((item) => item.textContent === "Create challenge")!;
+  await act(async () => action.click());
+  expect(await pending).toMatchObject({ ok: true, result: { action: "challenge" } });
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  await act(async () => root.unmount());
+});
+
+it("keeps the plugin frame mounted while entering and leaving modal view", async () => {
+  setRelayLink({ close: () => undefined, fetch: async (path) => path.includes("/document?")
+    ? jsonResponse({ v: 1, messageId: "plugin:home-exercise", rev: 1, srcdoc: "", csp: "", network: { connect: [], resources: [] }, can: { pluginModalView: true } })
+    : jsonResponse({ plugins: [] }) });
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  await act(async () => root.render(createElement(PluginPage, { botId: "bot-1", pluginId: "home-exercise" })));
+  await flush();
+  const frame = document.querySelector("[data-mock-app-frame]");
+  const rpc = fixture.mountedFrames.at(-1)!.callRpc!;
+  await act(async () => { await rpc("mausbot/plugin-view/set", { mode: "modal" }); });
+  expect(document.querySelectorAll("[data-mock-app-frame]")).toHaveLength(1);
+  expect(document.querySelector('[data-plugin-modal-view] [role="dialog"]')).not.toBeNull();
+  expect(document.querySelector('[role="dialog"] [data-mock-app-frame]')).toBe(frame);
+  await act(async () => { await rpc("mausbot/plugin-view/set", { mode: "inline" }); });
+  expect(document.querySelector("[data-plugin-modal-view]")).toBeNull();
+  expect(document.querySelectorAll("[data-mock-app-frame]")).toHaveLength(1);
+  expect(document.querySelector("[data-mock-app-frame]")).toBe(frame);
+  await act(async () => root.unmount());
+});
+
+it("returns from a plugin form to the same player and handles another action", async () => {
+  setRelayLink({ close: () => undefined, fetch: async (path) => path.includes("/document?")
+    ? jsonResponse({ v: 1, messageId: "plugin:home-exercise", rev: 1, srcdoc: "", csp: "", network: { connect: [], resources: [] }, can: { pluginModalView: true, pluginVideoEmbed: true } })
+    : jsonResponse({ plugins: [] }) });
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  await act(async () => root.render(createElement(PluginPage, { botId: "bot-1", pluginId: "home-exercise" })));
+  await flush();
+  const rpc = (method: string, params: Record<string, unknown>) => fixture.mountedFrames.at(-1)!.callRpc!(method, params);
+  let first!: Promise<unknown>;
+  await act(async () => { first = rpc("mausbot/video-embed/open", { video: videos[0], actions: [{ id: "challenge", label: "Create challenge" }] }); });
+  expect(document.querySelectorAll("[data-mock-app-frame]")).toHaveLength(1);
+  const player = document.querySelector('iframe[title^="Video player"]') ?? document.querySelector('div[role="dialog"] iframe');
+  await act(async () => { [...document.querySelectorAll("button")].find((item) => item.textContent === "Create challenge")!.click(); });
+  expect(await first).toMatchObject({ ok: true, result: { action: "challenge" } });
+  expect((document.querySelector('[role="dialog"]')?.parentElement as HTMLElement | null)?.hidden).toBe(true);
+  await act(async () => { await rpc("mausbot/plugin-view/set", { mode: "modal" }); });
+  let back!: Promise<unknown>;
+  await act(async () => { back = rpc("mausbot/plugin-view/set", { mode: "inline", returnToPlayer: true }); });
+  expect(document.querySelector('div[role="dialog"] iframe')).toBe(player);
+  await act(async () => { [...document.querySelectorAll("button")].find((item) => item.textContent === "Create challenge")!.click(); });
+  expect(await back).toMatchObject({ ok: true, result: { action: "challenge" } });
   await act(async () => root.unmount());
 });
 

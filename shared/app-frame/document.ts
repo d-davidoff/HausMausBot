@@ -142,6 +142,7 @@ export function pluginHtmlDocument(input: {
       modelContext: false,
       ...((input.uses.includes("state") || input.uses.includes("shared-state")) ? { state: true } : {}),
       ...(input.uses.includes("video-embed") ? { pluginVideoEmbed: true } : {}),
+      ...(input.uses.includes("modal-view") ? { pluginModalView: true } : {}),
       ...(connectors.length > 0 ? { pluginConnectors: connectors } : {}),
     },
   };

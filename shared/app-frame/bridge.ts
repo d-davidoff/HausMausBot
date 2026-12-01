@@ -20,6 +20,7 @@ import {
   NETWORK_READ_RPC,
   PLUGIN_STATE_LIST_RPC,
   VIDEO_EMBED_RPC,
+  PLUGIN_VIEW_RPC,
   type JsonRpcError,
   type JsonRpcId,
   type JsonRpcMessage,
@@ -413,6 +414,14 @@ export function createAppBridge(options: AppBridgeOptions): AppBridge {
       if (!doc.messageId.startsWith("plugin:") || !doc.can.state) return fail(id, RPC_HOST_REFUSED, "This app cannot access shared state.");
       if (!rates.rpc.take()) return fail(id, RPC_HOST_REFUSED, "Too many shared state requests. Wait a moment.");
       try { respond(id, (await adapter.callRpc(method, params)) ?? {}); }
+      catch (error) { const failure = rpcErrorFrom(error); fail(id, failure.code, failure.message); }
+      return;
+    }
+    if (method === PLUGIN_VIEW_RPC) {
+      if (!doc.messageId.startsWith("plugin:") || !doc.can.pluginModalView) return fail(id, RPC_HOST_REFUSED, "This app cannot open an overlay.");
+      if (params.mode !== "modal" && params.mode !== "inline") return fail(id, RPC_INVALID_PARAMS, "Invalid view mode.");
+      if (params.mode === "modal" && !rates.rpc.take()) return fail(id, RPC_HOST_REFUSED, "Too many requests. Wait a moment.");
+      try { respond(id, (await adapter.callRpc(method, { mode: params.mode, returnToPlayer: params.returnToPlayer === true })) ?? {}); }
       catch (error) { const failure = rpcErrorFrom(error); fail(id, failure.code, failure.message); }
       return;
     }

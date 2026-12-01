@@ -1,10 +1,10 @@
 {
   "v": 1,
   "id": "home-exercise",
-  "version": "0.6.1",
+  "version": "0.7.10",
   "name": "Home Exercise",
   "description": "Browse exercise videos and time a session.",
   "entry": "dist/index.html",
-  "uses": ["state", "shared-state", "video-embed"],
+  "uses": ["state", "shared-state", "video-embed", "modal-view"],
   "network": { "imageDomains": ["https://fbcdn.net", "https://*.fbcdn.net", "https://cdninstagram.com", "https://*.cdninstagram.com"], "fetchDomains": ["https://www.instagram.com", "https://instagram.com", "https://m.instagram.com", "https://www.facebook.com", "https://facebook.com", "https://m.facebook.com", "https://web.facebook.com", "https://fb.watch"] }
 }

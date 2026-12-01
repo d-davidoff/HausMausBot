@@ -14,7 +14,7 @@ export const UI_PLUGIN_LIMITS = {
   rpcArgumentsBytes: 64 * 1024,
 } as const;
 
-export type UiPluginUse = "state" | "shared-state" | "video-embed" | `connector:${string}`;
+export type UiPluginUse = "state" | "shared-state" | "video-embed" | "modal-view" | `connector:${string}`;
 
 export interface UiPluginManifest {
   v: 1;
@@ -102,7 +102,7 @@ export function isSafePluginRelativePath(raw: unknown): raw is string {
 }
 
 export function parsePluginUse(raw: unknown): UiPluginUse | null {
-  if (raw === "state" || raw === "shared-state" || raw === "video-embed") return raw;
+  if (raw === "state" || raw === "shared-state" || raw === "video-embed" || raw === "modal-view") return raw;
   if (typeof raw !== "string" || !raw.startsWith(UI_PLUGIN_CONNECTOR_PREFIX)) return null;
   const slug = raw.slice(UI_PLUGIN_CONNECTOR_PREFIX.length);
   return CONNECTOR_SLUG_PATTERN.test(slug) ? (`connector:${slug}` as UiPluginUse) : null;

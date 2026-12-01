@@ -4893,6 +4893,7 @@
   "botPanel.uiInterface.pluginVersionAvailable": "Version {version} is available.",
   "botPanel.uiInterface.pluginInstalling": "Installing…",
   "botPanel.uiInterface.pluginInstallVersion": "Install available version",
+  "botPanel.uiInterface.pluginDialog": "Plugin dialog",
   "pluginVideo.playerTitle": "Video: {title}",
   "pluginVideo.closePlayer": "Close video",
   "pluginVideo.platformOnly": "Watch this video on {platform}.",

@@ -26,7 +26,8 @@ export interface MausbotPluginBridge {
   network?: { read(urls: string[]): Promise<{ pages: Array<{ url: string; status: number; location?: string; html?: string }> }> };
   sharedState?: { request(params: Record<string, unknown>): Promise<unknown> };
   photoFrame?: { request(params: Record<string, unknown>): Promise<unknown> };
-  videoEmbed?: { open(video: { title: string; platform: "Instagram" | "Facebook"; url: string; embedUrl: string | null }): Promise<void> };
+  videoEmbed?: { open(video: { title: string; platform: "Instagram" | "Facebook"; url: string; embedUrl: string | null }, actions?: Array<{ id: string; label: string }>): Promise<{ action?: string; dismissed?: boolean } | void> };
+  pluginView?: { set(mode: "modal" | "inline", returnToPlayer?: boolean): Promise<{ action?: string; dismissed?: boolean } | void> };
   connector?: {
     accounts(app: string): Promise<UiPluginConnectorAccountsResult>;
     call(params: UiPluginConnectorCallParams): Promise<UiPluginConnectorCallResult>;

@@ -11,6 +11,24 @@ function decode(value: string): string {
   }).trim();
 }
 
+function imageUrl(value: string | undefined): string | undefined {
+  const image = value ? URL.parse(decode(value)) : null;
+  return image && image.protocol === "https:" && !image.username && !image.password && !image.port &&
+    /(^|\.)(fbcdn\.net|cdninstagram\.com)$/.test(image.hostname) ? image.href : undefined;
+}
+
+export function parseInstagramEmbedThumbnail(html: string): string | undefined {
+  for (const [tag] of html.matchAll(/<img\s+[^<]*/gi)) {
+    const attrs = new Map(Array.from(tag.matchAll(/\s([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g),
+      ([, name, doubleQuoted, singleQuoted]) => [name!.toLowerCase(), doubleQuoted ?? singleQuoted!]));
+    if (attrs.get("class")?.split(/\s+/).includes("EmbeddedMediaImage")) {
+      const url = imageUrl(attrs.get("src"));
+      if (url) return url;
+    }
+  }
+  return undefined;
+}
+
 export function parseExercisePreview(html: string): VideoPreview {
   const metadata = new Map<string, string>();
   for (const [tag] of html.matchAll(/<meta\s+(?:"[^"]*"|'[^']*'|[^'">])*>/gi)) {
@@ -23,15 +41,10 @@ export function parseExercisePreview(html: string): VideoPreview {
   const title = metadata.get("og:title");
   const generic = !title || /^(facebook|instagram|log\s?in\b|log into\b|sign up\b)/i.test(title);
   if (generic && !metadata.has("og:video") && !metadata.has("og:video:url")) return {};
-  const thumbnail = [metadata.get("og:image:secure_url"), metadata.get("og:image")].map((candidate) => {
-    const image = candidate ? URL.parse(candidate) : null;
-    return image && image.protocol === "https:" && !image.username && !image.password && !image.port &&
-      /(^|\.)(fbcdn\.net|cdninstagram\.com)$/.test(image.hostname) ? image.href : undefined;
-  }).find(Boolean);
+  const thumbnail = [metadata.get("og:image:secure_url"), metadata.get("og:image")].map(imageUrl).find(Boolean);
   const label = (generic ? metadata.get("og:description") : title)?.slice(0, 120);
   return { ...(label ? { title: label } : {}), ...(thumbnail ? { thumbnail } : {}) };
 }
-
 
 async function read(urls: string[]) {
   const network = getMausbotBridge().network;
@@ -39,13 +52,38 @@ async function read(urls: string[]) {
   return (await network.read(urls)).pages;
 }
 
-export async function loadPreviews(): Promise<Record<string, VideoPreview>> {
+export async function loadVideoPreviews(urls: string[]): Promise<Record<string, VideoPreview>> {
   const result: Record<string, VideoPreview> = {};
-  for (let offset = 0; offset < videos.length; offset += 10) {
-    const pages = await read(videos.slice(offset, offset + 10).map((video) => video.url));
-    for (const page of pages) if (page.html) result[page.url] = parseExercisePreview(page.html);
+  const seen = new Set<string>();
+  const queue: string[] = [];
+  for (const input of urls) {
+    const url = canonicalVideoUrl(input);
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    queue.push(url);
+    if (url.startsWith("https://www.instagram.com/")) queue.push(`${url}embed/`);
+  }
+  const batches: string[][] = [];
+  for (let offset = 0; offset < queue.length; offset += 10) batches.push(queue.slice(offset, offset + 10));
+  const pages = (await Promise.all(batches.map((batch) => read(batch).catch(() => [])))).flat();
+  for (const page of pages) {
+    if (!page.html) continue;
+    if (page.url.endsWith("/embed/")) {
+      const thumbnail = parseInstagramEmbedThumbnail(page.html);
+      if (thumbnail) {
+        const url = page.url.replace(/embed\/$/, "");
+        result[url] = { ...result[url], thumbnail };
+      }
+    } else {
+      const parsed = parseExercisePreview(page.html);
+      result[page.url] = { ...parsed, ...(result[page.url]?.thumbnail ? { thumbnail: result[page.url]!.thumbnail } : {}) };
+    }
   }
   return result;
+}
+
+export async function loadPreviews(savedUrls: string[] = []): Promise<Record<string, VideoPreview>> {
+  return loadVideoPreviews([...videos.map((video) => video.url), ...savedUrls]);
 }
 
 export async function inspectVideo(input: string): Promise<{ url: string; title?: string; thumbnail?: string } | null> {
@@ -59,6 +97,9 @@ export async function inspectVideo(input: string): Promise<{ url: string; title?
     share = url ? null : shareVideoUrl(next);
   }
   if (!url) return null;
-  try { const page = (await read([url]))[0]; return { url, ...(page?.html ? parseExercisePreview(page.html) : {}) }; }
+  try {
+    const preview = (await loadVideoPreviews([url]))[url];
+    return { url, ...preview };
+  }
   catch { return { url }; }
 }

@@ -179,6 +179,7 @@ export interface AppCan {
   /** UI plugin connector slugs declared in manifest `uses` (e.g. `["notion"]`). */
   pluginConnectors?: string[];
   pluginVideoEmbed?: boolean;
+  pluginModalView?: boolean;
 }
 
 export interface AppToolDefinition {

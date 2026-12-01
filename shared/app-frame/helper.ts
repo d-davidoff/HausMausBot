@@ -370,7 +370,8 @@ const helperSource = (room: boolean) => `(function () {
   api.sharedState = {
     request: function (params) { return call("mausbot/shared-state/request", params); }
   };
-  api.videoEmbed = { open: function (video) { return call("mausbot/video-embed/open", { video: video }); } };
+  api.videoEmbed = { open: function (video, actions) { return call("mausbot/video-embed/open", { video: video, actions: actions }); } };
+  api.pluginView = { set: function (mode, returnToPlayer) { return call("mausbot/plugin-view/set", { mode: mode, returnToPlayer: returnToPlayer === true }); } };
   Object.defineProperty(window, "mausbot", { value: api, enumerable: true });
 })();`;
 

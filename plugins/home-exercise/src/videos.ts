@@ -51,11 +51,8 @@ function createInstagramVideo(
 }
 
 const facebookSources: VideoSource[] = [
-  // Facebook blocks embedding this reel because it may contain third-party content.
-  { id: "1769787580877366", embeddable: false },
   { id: "1120645943650988" },
   { id: "1389080110019221" },
-  { id: "4173865219572219" },
   { id: "1410463174183727" },
 ];
 

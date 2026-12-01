@@ -88,6 +88,17 @@ function harness(doc: AppDocument = botDoc(), context: AppHostContext = { theme:
 const methods = (messages: JsonRpcMessage[]) => messages.flatMap((message) => ("method" in message ? [message.method] : []));
 
 describe("handshake", () => {
+  it("restricts modal views to declared plugins and always allows closing them", async () => {
+    const plugin = harness({ ...botDoc(), messageId: "plugin:any", can: { ...botDoc().can, pluginModalView: true } });
+    await plugin.connect();
+    expect((await plugin.request("mausbot/plugin-view/set", { mode: "invalid" }))?.error?.code).toBe(RPC_INVALID_PARAMS);
+    for (let i = 0; i < 10; i++) expect((await plugin.request("mausbot/plugin-view/set", { mode: "modal" }))?.error).toBeUndefined();
+    expect((await plugin.request("mausbot/plugin-view/set", { mode: "modal" }))?.error?.code).toBe(RPC_HOST_REFUSED);
+    expect((await plugin.request("mausbot/plugin-view/set", { mode: "inline" }))?.error).toBeUndefined();
+    const other = harness({ ...botDoc(), messageId: "plugin:other" });
+    await other.connect();
+    expect((await other.request("mausbot/plugin-view/set", { mode: "modal" }))?.error?.code).toBe(RPC_HOST_REFUSED);
+  });
   it("keeps background network reads from consuming the state request budget", async () => {
     const plugin = harness({ ...botDoc(), messageId: "plugin:any", can: { ...botDoc().can, state: true } });
     await plugin.connect();

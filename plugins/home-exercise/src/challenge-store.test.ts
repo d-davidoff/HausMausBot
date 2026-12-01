@@ -23,9 +23,11 @@ it("loads shared challenges and preserves completion updates", async () => {
   const [first, second] = await Promise.all([listChallenges(), listChallenges()]);
   expect(first).toEqual([challenge]);
   expect(second).toEqual([challenge]);
-  expect((await completeChallenge(challenge, "2026-03-29", true)).completedDates).toEqual(["2026-03-28", "2026-03-29"]);
-  expect((await listChallenges())[0]?.completedDates).toHaveLength(2);
-  await expect(completeChallenge(challenge, "2026-03-28", true)).rejects.toThrow();
+  await expect(completeChallenge(challenge, "2026-03-30", true)).rejects.toThrow("Future days");
+  const updated = await completeChallenge(challenge, "2026-03-29", true);
+  expect(updated.completedDates).toEqual(["2026-03-28", "2026-03-29"]);
+  expect((await completeChallenge(updated, "2026-03-28", false)).completedDates).toEqual(["2026-03-29"]);
+  await expect(completeChallenge(challenge, "2026-03-31", true)).rejects.toThrow();
 });
 
 it("uses calendar days across midnight, daylight saving and leap days", () => {

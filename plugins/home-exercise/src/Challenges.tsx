@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Check, Play } from "lucide-react";
 import { listChallenges, createChallenge, completeChallenge } from "./challenge-store.ts";
 import { addDays, dayInZone, type Challenge } from "./challenges.ts";
 import { exerciseVideo } from "./links.ts";
-import type { ExerciseVideo } from "./videos.ts";
+import { loadVideoPreviews } from "./previews.ts";
+import { Thumbnail } from "./Thumbnail.tsx";
+import type { SavedVideo } from "./library.ts";
+import type { ExerciseVideo, VideoPreview } from "./videos.ts";
 
 const button = "inline-flex min-h-9 cursor-pointer items-center justify-center rounded-lg border border-hairline px-3 text-[13px] font-medium text-ink hover:bg-ink/[0.06] focus-visible:outline-2 focus-visible:outline-focus disabled:cursor-default disabled:opacity-50";
 const input = "min-h-9 rounded-lg border border-hairline bg-inset px-3 text-[13px] text-ink focus-visible:outline-2 focus-visible:outline-focus";
@@ -10,7 +14,7 @@ const presets = [3, 5, 7, 21, 30];
 type Selection = { video: ExerciseVideo; title: string };
 
 
-export function Challenges({ selection, onClose, onPlay, onStart }: { selection: Selection | null; onClose(): void; onPlay(video: ExerciseVideo): void; onStart(video: ExerciseVideo, minutes: number): void }) {
+export function Challenges({ selection, previews, previewsLoaded, saved, onCancel, onCreated, onPlay, onStart }: { selection: Selection | null; previews: Record<string, VideoPreview>; previewsLoaded: boolean; saved: SavedVideo[]; onCancel(): void; onCreated(): void; onPlay(video: ExerciseVideo, details?: { title: string; saved?: SavedVideo }): void; onStart(video: ExerciseVideo, minutes: number, details?: { title: string; saved?: SavedVideo }): void }) {
   const formHeading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { if (selection) formHeading.current?.focus(); }, [selection]);
   const [challenges, setChallenges] = useState<Challenge[]>([]);
@@ -18,6 +22,8 @@ export function Challenges({ selection, onClose, onPlay, onStart }: { selection:
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [clock, setClock] = useState(() => Date.now());
+  const [extraPreviews, setExtraPreviews] = useState<Record<string, string>>({});
+  const previewRequests = useRef(new Set<string>());
   const refresh = useCallback(async (showLoading = false) => {
     if (showLoading) setLoading(true);
     try {
@@ -27,6 +33,24 @@ export function Challenges({ selection, onClose, onPlay, onStart }: { selection:
     finally { setLoading(false); }
   }, []);
   useEffect(() => { void refresh(true); }, [refresh]);
+  useEffect(() => {
+    if (!previewsLoaded) return;
+    const missing = challenges
+      .map((challenge) => challenge.videoUrl)
+      .filter((url) => !previews[url]?.thumbnail && !saved.some((video) => video.url === url && video.thumbnail) && !previewRequests.current.has(url));
+    if (missing.length === 0) return;
+    for (const url of missing) previewRequests.current.add(url);
+    let active = true;
+    void loadVideoPreviews(missing).then((loaded) => {
+      if (!active) return;
+      const updates: Record<string, string> = {};
+      for (const [url, preview] of Object.entries(loaded)) {
+        if (preview.thumbnail) updates[url] = preview.thumbnail;
+      }
+      if (Object.keys(updates).length > 0) setExtraPreviews((current) => ({ ...current, ...updates }));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [challenges, previews, previewsLoaded, saved]);
   useEffect(() => {
     const tick = () => setClock(Date.now());
     const resume = () => { tick(); if (document.visibilityState === "visible") void refresh(); };
@@ -39,34 +63,65 @@ export function Challenges({ selection, onClose, onPlay, onStart }: { selection:
     try {
       const result = await completeChallenge(challenge, date, completed);
       setChallenges((current) => current.map((item) => item.id === challenge.id ? result : item));
-    } catch { await refresh(); setError("Couldn't update today's session. Check the date and try again."); }
+    } catch { await refresh(); setError("Couldn't update the challenge. Try again."); }
     finally { setBusy(""); setClock(Date.now()); }
   };
   return <section aria-label="Challenges" className="flex flex-col gap-3">
     <h2 className="text-[15px] font-semibold">Challenges</h2>
-    {selection && <ChallengeForm key={selection.video.url} headingRef={formHeading} selection={selection} onCancel={onClose} onCreated={(challenge) => { setChallenges((current) => [challenge, ...current.filter((item) => item.id !== challenge.id)]); onClose(); }} />}
+    {selection && <div role="dialog" aria-modal="true" aria-label="Create challenge" className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-app p-4" onKeyDown={(event) => {
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onCancel(); return; }
+      if (event.key !== "Tab") return;
+      const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled])'));
+      if (!controls.length) { event.preventDefault(); return; }
+      const first = controls[0]!, last = controls[controls.length - 1]!;
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === formHeading.current)) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    }}>
+      <div className="w-full max-w-3xl"><ChallengeForm key={selection.video.url} headingRef={formHeading} selection={selection} onCancel={onCancel} onCreated={(challenge) => { setChallenges((current) => [challenge, ...current.filter((item) => item.id !== challenge.id)]); onCreated(); }} /></div>
+    </div>}
     {loading && <p role="status" className="text-[13px] text-ink-secondary">Loading challenges…</p>}
     {error && <div role="alert" className="flex flex-wrap items-center gap-2 text-[13px] text-danger">{error}<button type="button" className={button} onClick={() => void refresh(true)}>Try again</button></div>}
     {!loading && !error && challenges.length === 0 && <p className="text-[13px] text-ink-secondary">Choose a video below to start a challenge.</p>}
     <ul className="flex flex-col gap-3">{challenges.map((challenge) => {
       const today = dayInZone(challenge.timeZone, new Date(clock));
       const active = today >= challenge.startDate && today < addDays(challenge.startDate, challenge.days);
-      const done = challenge.completedDates.includes(today);
       const video = exerciseVideo(challenge.videoUrl, challenge.videoTitle);
-      return <li key={challenge.id} className="flex flex-col gap-3 rounded-xl border border-hairline p-4">
-        <div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="text-[14px] font-semibold">{challenge.videoTitle}</h3><p className="text-[13px] text-ink-secondary">{challenge.completedDates.length} of {challenge.days} days complete · {challenge.sessionMinutes} min · {challenge.timeZone}</p></div>
-          {video && <button type="button" className={button} onClick={() => active ? onStart(video, challenge.sessionMinutes) : onPlay(video)}>{active ? "Start session" : "Play video"}</button>}</div>
-        <div className="flex flex-wrap items-center gap-2 text-[13px]">
-          <span>{active ? (done ? "Today's session complete" : "Today's session") : today < challenge.startDate ? `Starts ${challenge.startDate}` : "Challenge finished"}</span>
-          {active && <button type="button" className={button} disabled={!!busy} onClick={() => void complete(challenge, today, !done)}>{done ? "Undo completion" : "Mark today complete"}</button>}
-        </div>
-        <details><summary className="cursor-pointer text-[13px] font-medium">Day-by-day progress</summary>
-          <ol className="mt-2 grid grid-cols-1 gap-1 text-[13px] sm:grid-cols-2 lg:grid-cols-3">{Array.from({ length: challenge.days }, (_, index) => {
+      const savedVideo = saved.find((item) => item.url === challenge.videoUrl);
+      const playDetails = { title: challenge.videoTitle, ...(savedVideo ? { saved: savedVideo } : {}) };
+      const thumbnail = previews[challenge.videoUrl]?.thumbnail || savedVideo?.thumbnail || extraPreviews[challenge.videoUrl];
+      return <li key={challenge.id} className="flex items-center gap-3 rounded-xl border border-hairline p-3 sm:gap-4 sm:p-4">
+        {video ? <button type="button" aria-label={`Play video: ${challenge.videoTitle}`} className="w-20 shrink-0 cursor-pointer overflow-hidden rounded-lg border border-hairline focus-visible:outline-2 focus-visible:outline-focus sm:w-28" onClick={() => onPlay(video, playDetails)}><Thumbnail src={thumbnail} /></button> : <div className="w-20 shrink-0 overflow-hidden rounded-lg sm:w-28"><Thumbnail src={thumbnail} /></div>}
+        <div className="flex min-w-0 flex-1 flex-col gap-3">
+          <h3 className="line-clamp-2 text-[14px] font-semibold" title={challenge.videoTitle}>{challenge.videoTitle}</h3>
+          <ol aria-label={`Day-by-day progress for ${challenge.videoTitle}`} className="flex max-w-full items-center gap-3 overflow-x-auto pb-1">{Array.from({ length: challenge.days }, (_, index) => {
             const date = addDays(challenge.startDate, index);
-            const status = challenge.completedDates.includes(date) ? "Complete" : date < today ? "Missed" : date === today ? "Today" : "Upcoming";
-            return <li key={date} className="flex justify-between gap-3 text-ink-secondary"><span>Day {index + 1} · {date}</span><span>{status}</span></li>;
+            const done = challenge.completedDates.includes(date);
+            const future = date > today;
+            const isToday = date === today;
+            const label = `Day ${index + 1} · ${date}${isToday ? " · Today" : ""} · ${future ? "Upcoming" : done ? "Complete" : "Incomplete"}`;
+            const style = future
+              ? "cursor-default border border-hairline bg-inset text-ink-secondary"
+              : done
+                ? `cursor-pointer ${isToday ? "border-2 border-success" : "border border-success/50"} bg-success/15 text-success`
+                : isToday
+                  ? "cursor-pointer border-2 border-accent bg-accent/10 font-semibold text-accent-text hover:bg-accent/20"
+                  : "cursor-pointer border border-danger/50 bg-danger/15 text-danger";
+            return <li key={date} className="shrink-0"><button type="button" aria-label={label} aria-pressed={future ? undefined : done} title={label} disabled={future || !!busy} onClick={() => void complete(challenge, date, !done)} className={`grid size-9 place-items-center rounded-full text-[13px] font-medium focus-visible:outline-2 focus-visible:outline-focus ${!future && busy ? "opacity-50" : ""} ${style}`}>
+              {!future && done ? <Check size={16} aria-hidden="true" /> : index + 1}
+            </button></li>;
           })}</ol>
-        </details>
+        </div>
+        {video && <button
+          type="button"
+          aria-label={active ? `Start session · ${challenge.sessionMinutes} min` : `Play video: ${challenge.videoTitle}`}
+          title={active ? `Start session · ${challenge.sessionMinutes} min` : "Play video"}
+          onClick={() => active ? onStart(video, challenge.sessionMinutes, playDetails) : onPlay(video, playDetails)}
+          className={active
+            ? "grid size-12 shrink-0 cursor-pointer place-items-center rounded-full border-2 border-accent/50 bg-accent/15 text-accent-text transition hover:bg-accent/25 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none sm:size-14"
+            : "grid size-12 shrink-0 cursor-pointer place-items-center rounded-full border border-hairline bg-raised text-ink transition hover:bg-ink/[0.06] active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none sm:size-14"}
+        >
+          <Play size={22} aria-hidden="true" fill={active ? "currentColor" : "none"} className="ms-0.5" />
+        </button>}
       </li>;
     })}</ul>
   </section>;
@@ -80,7 +135,7 @@ function ChallengeForm({ selection, onCancel, onCreated, headingRef }: { heading
   const [id] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  return <form className="flex flex-col items-start gap-3 rounded-xl border border-hairline p-4" onSubmit={(event) => {
+  return <form className="flex flex-col items-start gap-3" onSubmit={(event) => {
     event.preventDefault(); setBusy(true); setError("");
     const challenge = { id, videoUrl: selection.video.url, videoTitle: selection.title.trim().slice(0, 120), startDate, days: Number(days), sessionMinutes: Number(minutes), timeZone };
     void createChallenge({ ...challenge, completedDates: [] }).then(onCreated).catch(() => setError("Couldn't save the challenge. Check the details and try again.")).finally(() => setBusy(false));

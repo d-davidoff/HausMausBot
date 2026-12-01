@@ -26,6 +26,10 @@ The host checks the installed manifest and the current family member's access.
 - `uses: ["video-embed"]` provides `videoEmbed.open(video)`. The host opens a
   sandboxed player after a user action and validates the supplied source and
   embed URL against supported Instagram and Facebook video formats. Unsupported
-  links should use `open` instead.
+  links should use `open` instead. Plugins may pass up to two actions as
+  `{ id, label }`; the call returns the chosen action after the player closes.
+- `uses: ["modal-view"]` allows `mausbot/plugin-view/set` (`setModalView` in
+  `plugins/sdk/view.ts`) to switch the plugin frame between inline display and
+  a host modal dialog, optionally returning to an open video player.
 
 Plugin state and household state survive plugin updates and removal.

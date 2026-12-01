@@ -1,9 +1,13 @@
-import { Play, RotateCcw, Timer } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { Play, Plus, RotateCcw, Timer } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Select } from "../../sdk/Select.tsx";
+import { openVideo } from "../../sdk/video.ts";
+import { setModalView } from "../../sdk/view.ts";
 import { getMausbotBridge, openExternal } from "../../sdk/index.ts";
 import { videos, type ExerciseVideo, type VideoPreview } from "./videos.ts";
-import { loadPreviews } from "./previews.ts";
+import { loadVideoPreviews } from "./previews.ts";
 import { Challenges } from "./Challenges.tsx";
+import { Thumbnail } from "./Thumbnail.tsx";
 import { AddVideo } from "./AddVideo.tsx";
 import { asExerciseVideo, loadVideos, removeVideo, saveVideo, type SavedVideo } from "./library.ts";
 
@@ -11,20 +15,23 @@ const durations = [2, 5, 10, 15, 20];
 const button = "inline-flex min-h-9 cursor-pointer items-center justify-center gap-2 rounded-lg border border-hairline px-3 text-[13px] font-medium text-ink hover:bg-ink/[0.06] focus-visible:outline-2 focus-visible:outline-focus disabled:cursor-default disabled:opacity-50";
 
 export function App() {
-  const [selection, setSelection] = useState<{ video: ExerciseVideo; title: string } | null>(null);
+  const [selection, setSelection] = useState<{ video: ExerciseVideo; title: string; fromPlayer?: boolean; saved?: SavedVideo } | null>(null);
   const [duration, setDuration] = useState(10);
   const [endsAt, setEndsAt] = useState<number | null>(null);
   const [secondsLeft, setSecondsLeft] = useState(600);
   const [complete, setComplete] = useState(false);
   const [error, setError] = useState("");
   const [failedUrl, setFailedUrl] = useState("");
+  const [playerFallback, setPlayerFallback] = useState<{ video: ExerciseVideo; title: string; saved?: SavedVideo } | null>(null);
   const [previews, setPreviews] = useState<Record<string, VideoPreview>>({});
+  const [previewsLoaded, setPreviewsLoaded] = useState(false);
   const [saved, setSaved] = useState<SavedVideo[]>([]);
   const [libraryLoading, setLibraryLoading] = useState(true);
   const [libraryError, setLibraryError] = useState("");
   const [adding, setAdding] = useState(false);
   const [busyUrl, setBusyUrl] = useState("");
   const [removed, setRemoved] = useState<SavedVideo | null>(null);
+  const requestedPreviews = useRef(new Set<string>());
 
   const refreshLibrary = useCallback(async () => {
     setLibraryLoading(true); setLibraryError("");
@@ -36,11 +43,17 @@ export function App() {
   useEffect(() => { void refreshLibrary(); }, [refreshLibrary]);
 
   useEffect(() => {
+    if (libraryLoading) return;
+    const urls = [...videos.map((video) => video.url), ...saved.map((video) => video.url)]
+      .filter((url) => !requestedPreviews.current.has(url));
+    if (urls.length === 0) { setPreviewsLoaded(true); return; }
+    for (const url of urls) requestedPreviews.current.add(url);
     let active = true;
-    const load = loadPreviews();
-    void load.then((result) => { if (active) setPreviews(result); }).catch(() => {});
+    void loadVideoPreviews(urls).then((result) => {
+      if (active) setPreviews((current) => ({ ...current, ...result }));
+    }).catch(() => {}).finally(() => { if (active) setPreviewsLoaded(true); });
     return () => { active = false; };
-  }, []);
+  }, [libraryLoading, saved]);
 
   useEffect(() => {
     if (endsAt === null) return;
@@ -66,11 +79,35 @@ export function App() {
   const time = [Math.floor(secondsLeft / 60), secondsLeft % 60]
     .map((part) => String(part).padStart(2, "0")).join(":");
 
-  const play = (video: ExerciseVideo) => {
-    setError(""); setFailedUrl("");
+  const showChallenge = (value: { video: ExerciseVideo; title: string; fromPlayer?: boolean; saved?: SavedVideo }) => {
+    setSelection(value);
+    void setModalView(true).catch(() => {});
+  };
+  const closeChallenge = (back = false) => {
+    const previous = selection;
+    setSelection(null);
+    void setModalView(false, back && !!previous?.fromPlayer).then((result) => {
+      if (back && previous?.fromPlayer && result?.action) handlePlayerResult(result, previous);
+    }).catch(() => {});
+  };
+
+  function handlePlayerResult(result: { action?: string; dismissed?: boolean } | void, selected: { video: ExerciseVideo; title: string; saved?: SavedVideo }) {
+    if (result?.action === "challenge") showChallenge({ ...selected, fromPlayer: true });
+    else if (result?.action === "remove" && selected.saved) { void setModalView(false); void remove(selected.saved); }
+    else if (!result?.dismissed && !result?.action) setPlayerFallback(selected);
+  }
+
+  const play = (video: ExerciseVideo, details?: { title: string; saved?: SavedVideo }) => {
+    setError(""); setFailedUrl(""); setPlayerFallback(null);
+    const selected = { video, title: details?.title ?? video.title, ...(details?.saved ? { saved: details.saved } : {}) };
     const player = getMausbotBridge().videoEmbed?.open;
-    if (!player) { void openExternal(video.url).catch(() => setError("Couldn't open the video. Try again.")); return; }
-    void player(video).catch(() => { setFailedUrl(video.url); setError("Couldn't open the video player. Try again or open the video on its platform."); });
+    if (!player) {
+      setPlayerFallback(selected);
+      void openExternal(video.url).catch(() => setError("Couldn't open the video. Try again."));
+      return;
+    }
+    const actions = [{ id: "challenge", label: "Create challenge" }, ...(details?.saved ? [{ id: "remove", label: "Remove video" }] : [])];
+    void openVideo(video, actions).then((result) => handlePlayerResult(result, selected)).catch(() => { setFailedUrl(video.url); setError("Couldn't open the video player. Try again or open the video on its platform."); });
   };
 
   const remove = async (video: SavedVideo) => {
@@ -85,47 +122,47 @@ export function App() {
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-[20px] font-semibold leading-[26px] text-ink">Home Exercise</h1>
-          <p className="mt-1 text-[13px] text-ink-secondary">Choose a video and make time to move.</p>
         </div>
       </header>
 
       <section aria-label="Session timer" className="flex flex-wrap items-center gap-3 rounded-xl border border-hairline p-4">
         <Timer size={16} aria-hidden="true" className="text-ink-secondary" />
         <span className="text-[13px] font-medium">Session</span>
-        <div role="group" aria-label="Session duration" className="flex flex-wrap gap-1">
-          {durations.map((minutes) => (
-            <button key={minutes} type="button" disabled={endsAt !== null} aria-pressed={duration === minutes}
-              onClick={() => { setDuration(minutes); setSecondsLeft(minutes * 60); setComplete(false); }}
-              className={`${button} ${duration === minutes ? "bg-ink/[0.10]" : ""}`}>
-              {minutes} min
-            </button>
-          ))}
-        </div>
-        {endsAt === null ? (
-          <button type="button" className={button} onClick={() => {
+        {endsAt === null && !complete && <Select aria-label="Session duration" value={duration} onChange={(event) => {
+          const minutes = Number(event.target.value);
+          setDuration(minutes); setSecondsLeft(minutes * 60); setComplete(false);
+        }}>
+          {!durations.includes(duration) && <option value={duration}>{duration} min</option>}
+          {durations.map((minutes) => <option key={minutes} value={minutes}>{minutes} min</option>)}
+        </Select>}
+        {endsAt === null && !complete ? <button type="button" className={button}
+          aria-label="Start session timer" onClick={() => {
             setComplete(false);
             setSecondsLeft(duration * 60);
             setEndsAt(Date.now() + duration * 60_000);
-          }}>Start</button>
-        ) : (
-          <button type="button" className={button} onClick={() => {
-            setEndsAt(null);
-            setSecondsLeft(duration * 60);
-          }}><RotateCcw size={16} aria-hidden="true" /> Reset</button>
-        )}
-        <span role="timer" aria-label="Time remaining" className="font-mono text-[20px] tabular-nums">{time}</span>
+          }}><Play size={16} aria-hidden="true" /> Start</button> : <span role="timer" aria-label="Time remaining" className="font-mono text-[20px] tabular-nums">{time}</span>}
+        {(endsAt !== null || complete) && <button type="button" className={button} onClick={() => {
+          setEndsAt(null);
+          setSecondsLeft(duration * 60);
+          setComplete(false);
+        }}><RotateCcw size={16} aria-hidden="true" /> Reset</button>}
         {complete && <span role="status" className="text-[13px] text-success">Session complete</span>}
+        {!adding && <button type="button" className={`${button} ms-auto !min-w-9 !px-2`} aria-label="Add video" title="Add video" disabled={libraryLoading || !!libraryError} onClick={() => setAdding(true)}><Plus size={16} aria-hidden="true" /></button>}
       </section>
 
       {error && <div role="alert" className="flex flex-wrap items-center gap-3 text-[13px] text-danger">
         <span>{error}</span>
         {failedUrl && <button type="button" className={button} onClick={() => void openExternal(failedUrl).catch(() => setError("Couldn't open the video. Try again."))}>Open video on its platform</button>}
       </div>}
-      <Challenges selection={selection} onClose={() => setSelection(null)} onPlay={play} onStart={(video, minutes) => { setDuration(minutes); setSecondsLeft(minutes * 60); setComplete(false); setEndsAt(Date.now() + minutes * 60_000); play(video); }} />
+      {playerFallback && <div role="status" className="flex flex-wrap items-center gap-2 text-[13px] text-ink-secondary">
+        <span>Update HausMaus to show video actions in the player.</span>
+        <button type="button" className={button} onClick={() => { showChallenge({ video: playerFallback.video, title: playerFallback.title }); setPlayerFallback(null); }}>Create challenge</button>
+        {playerFallback.saved && <button type="button" className={button} onClick={() => { void remove(playerFallback.saved!); setPlayerFallback(null); }}>Remove video</button>}
+      </div>}
+      <Challenges selection={selection} previews={previews} previewsLoaded={previewsLoaded} saved={saved} onCancel={() => closeChallenge(true)} onCreated={() => closeChallenge()} onPlay={play} onStart={(video, minutes, details) => { setDuration(minutes); setSecondsLeft(minutes * 60); setComplete(false); setEndsAt(Date.now() + minutes * 60_000); play(video, details); }} />
       <section aria-label="My videos" className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-[15px] font-semibold">My videos</h2>
-          {!adding && <button type="button" className={button} disabled={libraryLoading || !!libraryError} onClick={() => setAdding(true)}>Add video</button>}
         </div>
         {libraryLoading && <p role="status" className="text-[13px] text-ink-secondary">Loading your videos…</p>}
         {libraryError && <div role="alert" className="flex flex-wrap items-center gap-2 text-[13px] text-danger"><span>{libraryError}</span><button type="button" className={button} onClick={() => void refreshLibrary()}>Try again</button></div>}
@@ -140,10 +177,8 @@ export function App() {
           }}>Undo</button>
         </div>}
         <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-          {saved.map((video) => <li key={video.url} className="flex flex-col gap-1">
-            <VideoTile video={asExerciseVideo(video)} title={video.title} thumbnail={video.thumbnail} onPlay={play} />
-            <button type="button" className={`${button} self-start`} aria-label={`Create challenge for ${video.title}`} onClick={() => setSelection({ video: asExerciseVideo(video), title: video.title })}>Create challenge</button>
-            <button type="button" disabled={!!busyUrl} className={`${button} self-start`} aria-label={`Remove ${video.title}`} onClick={() => void remove(video)}>Remove</button>
+          {saved.map((video) => <li key={video.url}>
+            <VideoTile video={asExerciseVideo(video)} title={video.title} thumbnail={previews[video.url]?.thumbnail || video.thumbnail} onPlay={(selected) => play(selected, { title: video.title, saved: video })} />
           </li>)}
         </ul>
       </section>
@@ -153,7 +188,7 @@ export function App() {
           <h2 className="text-[15px] font-semibold">Starter videos</h2>
         </div>
         <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-          {videos.map((video) => <li key={video.url} className="flex flex-col gap-1"><VideoTile video={video} title={previews[video.url]?.title || video.title} thumbnail={previews[video.url]?.thumbnail} onPlay={play} /><button type="button" className={`${button} self-start`} aria-label={`Create challenge for ${previews[video.url]?.title || video.title}`} onClick={() => setSelection({ video, title: previews[video.url]?.title || video.title })}>Create challenge</button></li>)}
+          {videos.map((video) => <li key={video.url}><VideoTile video={video} title={previews[video.url]?.title || video.title} thumbnail={previews[video.url]?.thumbnail} onPlay={(selected) => play(selected, { title: previews[video.url]?.title || video.title })} /></li>)}
         </ul>
       </section>
     </main>
@@ -161,18 +196,7 @@ export function App() {
 }
 
 function VideoTile({ video, title, thumbnail, onPlay }: { video: ExerciseVideo; title: string; thumbnail?: string; onPlay(video: ExerciseVideo): void }) {
-  return <button type="button" className="flex w-full cursor-pointer flex-col overflow-hidden rounded-xl border border-hairline text-start hover:bg-ink/[0.06] focus-visible:outline-2 focus-visible:outline-focus" onClick={() => onPlay(video)}>
+  return <button type="button" className="flex w-full cursor-pointer flex-col overflow-hidden rounded-xl border border-hairline text-start hover:bg-ink/[0.06] focus-visible:outline-2 focus-visible:outline-focus" aria-label={`${title} · ${video.platform}`} onClick={() => onPlay(video)}>
     <Thumbnail src={thumbnail} />
-    <span className="flex w-full items-end justify-between gap-2 p-3"><span><span className="block line-clamp-2 text-[13px] font-medium">{title}</span><span className="text-[12px] text-ink-secondary">{video.platform}</span></span></span>
   </button>;
-}
-
-function Thumbnail({ src }: { src?: string }) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [src]);
-  return src && !failed ? (
-    <img src={src} alt="" referrerPolicy="no-referrer" loading="lazy" onError={() => setFailed(true)} className="aspect-square w-full object-cover" />
-  ) : (
-    <span className="grid aspect-square w-full place-items-center bg-inset text-ink-secondary"><Play size={24} aria-hidden="true" /></span>
-  );
 }
