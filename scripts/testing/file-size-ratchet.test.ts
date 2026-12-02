@@ -25,13 +25,13 @@ const LINES: Record<string, number> = {
   "server/drivers/acp/core.ts": 1541,
   "server/drivers/codex.ts": 1583,
   "server/routines.ts": 1553,
-  "src/components/ComputerPanel.tsx": 1782,
+  "src/components/ComputerPanel.tsx": 1781,
   "src/components/RoutineCalendarPage.tsx": 1485,
   "server/config.ts": 1227,
   "src/components/ChatView.tsx": 1204,
   "server/routine-requests.ts": 1468,
   "src/components/LocalComputerSection.tsx": 1437,
-  "src/components/CursorAvatar.tsx": 1064,
+  "src/components/CursorAvatar.tsx": 1055,
   "server/skills.ts": 1379,
   "server/vps-computer.ts": 1280,
   "scripts/mcp-server.ts": 1403,
@@ -42,7 +42,6 @@ const LINES: Record<string, number> = {
   "src/components/ModelPicker.tsx": 1017,
   "src/components/PhoneSetupFlow.tsx": 1085,
   "server/cli.ts": 1052,
-  "src/components/AttachmentPreview.tsx": 1016,
   "server/meetings/meetbot.ts": 1047,
   "electron/data-dir-lease.node-test.mjs": 846, // the data-folder lease's own tests: many platform cases (Windows probes in data-dir-lease-windows.node-test.mjs)
 };
