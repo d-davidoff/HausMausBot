@@ -1,6 +1,6 @@
 import { lookup as dnsLookup } from "node:dns";
 import { BlockList, isIP, type LookupFunction } from "node:net";
-import { Agent, fetch } from "undici";
+import type { Agent } from "undici";
 import { addressClass } from "../../electron/egress-addresses.mjs";
 
 const noneOwn = new BlockList();
@@ -9,7 +9,7 @@ export const publicOnlyLookup = (resolve: LookupFunction = dnsLookup as LookupFu
   if (!error && addresses.some((entry) => !isIP(entry) || addressClass(entry, noneOwn) !== "public")) return callback(Object.assign(new Error("Private network address refused"), { code: "ENOTPUBLIC" }), "", 0);
   return (callback as (...args: unknown[]) => void)(error, address, family);
 });
-const agent = new Agent({ connect: { lookup: publicOnlyLookup() }, headersTimeout: 5000, bodyTimeout: 5000 });
+let agent: Agent | undefined;
 const MAX_BYTES = 50_000;
 
 export function limitPageText(input: string): string {
@@ -31,6 +31,8 @@ export async function readPluginPages(domains: string[], input: unknown): Promis
     if (!url || url.protocol !== "https:" || url.port || url.username || url.password || (isIP(url.hostname) !== 0 || url.hostname.startsWith("[")) || !domains.includes(url.origin)) throw new Error("Domain is not allowed for this plugin.");
     return url.href;
   });
+  const { Agent, fetch } = await import("undici");
+  agent ??= new Agent({ connect: { lookup: publicOnlyLookup() }, headersTimeout: 5000, bodyTimeout: 5000 });
   return Promise.all(urls.map(async (url) => {
     try {
       const response = await fetch(url, { dispatcher: agent, redirect: "manual", headers: { accept: "text/html" }, signal: AbortSignal.timeout(6000) });
