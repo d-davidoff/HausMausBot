@@ -4,7 +4,7 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { Bot } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
-import { parsePluginLayout } from "../../shared/wire";
+import { parseAppLayout, parsePluginLayout } from "../../shared/wire";
 import { PHOTO_FRAME_PLUGIN_ID } from "../../shared/dashboard-photos";
 import { ChatHeadPill } from "./ChatHeadPill";
 import { useCaptionChrome } from "./DesktopCapabilities";
@@ -16,8 +16,11 @@ import { CustomPage } from "./ui-interface/CustomPage";
 import { PluginPage } from "./ui-interface/PluginPage";
 import { WebsitePage } from "./ui-interface/WebsitePage";
 import { PhotoFramePage } from "./ui-interface/PhotoFramePage";
+import { PinnedChatPageView } from "./WebPanelPage";
 
 function renderInterfaceLayout(layout: Bot["uiInterfaceLayout"], botId: string, bot: Bot) {
+  const page = parseAppLayout(layout);
+  if (page) return <PinnedChatPageView key={layout} page={page} panel={{ id: "bot-ui", name: "App", page }} panels={[]} embedded />;
   const pluginId = parsePluginLayout(layout);
   if (pluginId) {
     if (pluginId === PHOTO_FRAME_PLUGIN_ID) return <PhotoFramePage key={botId} botId={botId} />;

@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 
 const dispatched: unknown[] = [];
+const listedBots: unknown[] = [];
 
 vi.mock("@/lib/use-owner-or-admin", () => ({
   useOwnerOrAdmin: () => true,
@@ -11,6 +12,7 @@ vi.mock("@/lib/use-owner-or-admin", () => ({
 
 vi.mock("@/state/store-select", () => ({
   useStoreDispatch: () => (action: unknown) => dispatched.push(action),
+  useStoreSelector: (selector: (state: { bots: unknown[] }) => unknown) => selector({ bots: listedBots }),
 }));
 
 import { setRelayLink } from "@/lib/relay-server";
@@ -36,6 +38,7 @@ async function flush() {
 
 afterEach(() => {
   dispatched.length = 0;
+  listedBots.length = 0;
   setRelayLink(null);
   document.body.innerHTML = "";
 });
@@ -45,6 +48,26 @@ const baseBot = {
   name: "Test Bot",
   yourAccess: "edit",
 } as unknown as Bot;
+
+it("selects an app created by another bot as this bot's interface", async () => {
+  listedBots.push({ id: "source", name: "Pepper", threadId: "thread-1", tasks: [], messages: [] });
+  setRelayLink({ close: () => undefined, fetch: async (path) => path === "/api/bots/source/library"
+    ? jsonResponse({ apps: [{ threadId: "thread-1", messageId: "message-1", title: "Tasks", at: 1 }] })
+    : jsonResponse({ plugins: [] }) });
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  await act(async () => { root.render(createElement(UiInterfaceSetting, { bot: baseBot })); });
+  await flush();
+  const tile = Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.includes("Tasks · Pepper"));
+  expect(tile).toBeTruthy();
+  await act(async () => { tile!.click(); });
+  expect(dispatched).toEqual([
+    { type: "updateBot", botId: "bot-1", patch: { uiInterfaceLayout: "app:source:thread-1:message-1" } },
+    { type: "showBotInterface", botId: "bot-1", keepSettingsOpen: true },
+  ]);
+  await act(async () => { root.unmount(); });
+});
 
 it("selects the bundled Google Photos interface for this bot without installing a plugin", async () => {
   const calls: string[] = [];

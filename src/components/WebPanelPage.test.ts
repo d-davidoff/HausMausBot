@@ -35,7 +35,7 @@ vi.mock("./app/AppFrame", async () => {
 vi.mock("@/state/store", () => ({ useStore: () => ({ state: fixture.state, dispatch: fixture.dispatch }) }));
 vi.mock("@/state/api", () => ({ api: fixture.api }));
 
-const { WebPanelPage } = await import("./WebPanelPage");
+const { WebPanelPage, PinnedChatPageView } = await import("./WebPanelPage");
 
 let root: Root;
 let host: HTMLElement;
@@ -116,6 +116,15 @@ describe("a pinned web panel's page", () => {
     expect(host.querySelector("[data-frame]")?.getAttribute("data-frame")).toBe("b1/t1");
     expect(host.querySelector("[data-frame]")?.getAttribute("data-fill")).toBe("true");
     expect(host.querySelector("h1")?.textContent).toBe("Sales");
+  });
+
+  it("fills the bot interface using the original bot and conversation", async () => {
+    const page = { botId: "source", threadId: "source-thread", messageId: "source-message" };
+    await act(async () => root.render(createElement(PinnedChatPageView, { panel: { id: "ui", name: "App", page }, page, panels: [], embedded: true })));
+    expect(fixture.fetchAppDocument).toHaveBeenCalledWith("source-thread", "source-message", expect.any(AbortSignal));
+    expect(host.querySelector("[data-frame]")?.getAttribute("data-frame")).toBe("source/source-thread");
+    expect(host.querySelector("[data-frame]")?.getAttribute("data-fill")).toBe("true");
+    expect(host.querySelector("header")).toBeNull();
   });
 
   it("says when a pinned chat page is gone, and unpins it", async () => {

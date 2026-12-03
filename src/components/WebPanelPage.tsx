@@ -109,7 +109,7 @@ function storedPageVersion(bots: readonly Bot[] | undefined, page: PinnedChatPag
   return app ? `${app.doc}:${app.rev ?? 0}` : "";
 }
 
-function PinnedChatPageView({ panel, page, panels }: { panel: WebPanel; page: PinnedChatPage; panels: readonly WebPanel[] }) {
+export function PinnedChatPageView({ panel, page, panels, embedded = false }: { panel: WebPanel; page: PinnedChatPage; panels: readonly WebPanel[]; embedded?: boolean }) {
   const { state, dispatch } = useStore();
   // Only a new stored version means the page changed: while its chat is not loaded (switching threads) it stays put.
   const patched = useAppPagePatch(page.threadId, page.messageId);
@@ -136,8 +136,8 @@ function PinnedChatPageView({ panel, page, panels }: { panel: WebPanel; page: Pi
   const unpin = () => setWebPanels(panels.filter((entry) => entry.id !== panel.id));
 
   return (
-    <main className="flex min-w-0 flex-1 flex-col bg-app" aria-label={panel.name} data-pinned-page={page.messageId}>
-      <header className="flex items-center gap-2 border-b border-hairline/40 px-4 py-2.5">
+    <main className="flex h-full min-w-0 flex-1 flex-col bg-app" aria-label={panel.name} data-pinned-page={page.messageId}>
+      {!embedded && <header className="flex items-center gap-2 border-b border-hairline/40 px-4 py-2.5">
         <AppWindow size={16} className="shrink-0 text-ink-secondary" />
         <h1 className="min-w-0 flex-1 truncate text-[14px] font-semibold text-ink">{panel.name}</h1>
         <button
@@ -153,7 +153,7 @@ function PinnedChatPageView({ panel, page, panels }: { panel: WebPanel; page: Pi
           <PinOff size={14} />
           {t("chat.preview.unpin")}
         </button>
-      </header>
+      </header>}
       {load && "doc" in load ? (
         <div className="relative min-h-0 flex-1">
           <AppFrame
