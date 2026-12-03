@@ -4881,6 +4881,8 @@
   "botPanel.uiInterface.view": "Bot view",
   "botPanel.uiInterface.ui": "UI",
   "botPanel.uiInterface.templates": "UI templates",
+  "botPanel.uiInterface.myApps": "My apps",
+  "botPanel.uiInterface.untitledApp": "Untitled app",
   "botPanel.uiInterface.dashboard": "Dashboard",
   "botPanel.uiInterface.website": "Website",
   "botPanel.uiInterface.websiteAddress": "Website address",

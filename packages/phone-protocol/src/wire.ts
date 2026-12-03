@@ -261,7 +261,18 @@ export type BuiltinUiInterfaceLayout = (typeof BUILTIN_UI_INTERFACE_LAYOUTS)[num
 export const UI_INTERFACE_PLUGIN_PREFIX = "plugin:";
 export const UI_PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export type UiInterfacePluginLayout = `plugin:${string}`;
-export type UiInterfaceLayout = BuiltinUiInterfaceLayout | UiInterfacePluginLayout;
+export type UiInterfaceAppLayout = `app:${string}:${string}:${string}`;
+export type UiInterfaceLayout = BuiltinUiInterfaceLayout | UiInterfacePluginLayout | UiInterfaceAppLayout;
+
+export function appLayoutId(botId: string, threadId: string, messageId: string): UiInterfaceAppLayout {
+  return `app:${botId}:${threadId}:${messageId}`;
+}
+
+export function parseAppLayout(value: unknown): { botId: string; threadId: string; messageId: string } | null {
+  if (typeof value !== "string") return null;
+  const match = /^app:([\w-]{1,128}):([\w-]{1,128}):([\w-]{1,128})$/.exec(value);
+  return match ? { botId: match[1]!, threadId: match[2]!, messageId: match[3]! } : null;
+}
 
 export function pluginLayoutId(pluginId: string): UiInterfacePluginLayout {
   return `${UI_INTERFACE_PLUGIN_PREFIX}${pluginId}`;
@@ -276,7 +287,7 @@ export function parsePluginLayout(value: unknown): string | null {
 export function isUiInterfaceLayout(value: unknown): value is UiInterfaceLayout {
   return typeof value === "string" && (
     (BUILTIN_UI_INTERFACE_LAYOUTS as readonly string[]).includes(value) ||
-    parsePluginLayout(value) !== null
+    parsePluginLayout(value) !== null || parseAppLayout(value) !== null
   );
 }
 

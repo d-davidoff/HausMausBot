@@ -6,19 +6,26 @@ import { t } from "@/lib/i18n";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { ApiError, api } from "@/state/api";
 import type { Bot } from "@/state/store";
-import { useStoreDispatch } from "@/state/store-select";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import type { BotLibrary } from "../../../shared/bot-library";
 import {
   type UiPluginCatalogItem,
   type UiPluginInstallResponse,
   type UiPluginsCatalogResponse,
 } from "../../../shared/ui-plugins";
-import { parsePluginLayout, pluginLayoutId, type UiInterfaceLayout } from "../../../shared/wire";
+import { appLayoutId, parsePluginLayout, pluginLayoutId, type UiInterfaceLayout } from "../../../shared/wire";
 import { PHOTO_FRAME_PLUGIN_ID } from "../../../shared/dashboard-photos";
 
 export function UiInterfaceSetting({ bot }: { bot: Bot }) {
   const dispatch = useStoreDispatch();
   const ownerOrAdmin = useOwnerOrAdmin();
   const canEdit = ownerOrAdmin || bot.yourAccess === "edit";
+  const botListKey = useStoreSelector((state) => JSON.stringify(state.bots.map((entry) => ({
+    id: entry.id, name: entry.name, threadId: entry.threadId,
+    tasks: entry.tasks?.map((task) => task.threadId),
+    apps: entry.messages?.filter((message) => message.app?.doc).map((message) => `${message.id}:${message.app?.doc}`),
+  }))));
+  const [apps, setApps] = useState<Array<{ botId: string; botName: string; threadId: string; messageId: string; title: string; at: number }>>([]);
 
   const [plugins, setPlugins] = useState<UiPluginCatalogItem[]>([]);
   const [installingId, setInstallingId] = useState<string | null>(null);
@@ -35,6 +42,18 @@ export function UiInterfaceSetting({ bot }: { bot: Bot }) {
       .catch(() => undefined);
     return () => controller.abort();
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const bots: Array<{ id: string; name: string }> = JSON.parse(botListKey);
+    void Promise.all(bots.map(async (entry) => {
+      try {
+        const library = await api<BotLibrary>(`/api/bots/${encodeURIComponent(entry.id)}/library`, { signal: controller.signal });
+        return (Array.isArray(library.apps) ? library.apps : []).map((app) => ({ ...app, botId: entry.id, botName: entry.name }));
+      } catch { return []; }
+    })).then((lists) => { if (!controller.signal.aborted) setApps(lists.flat().sort((a, b) => b.at - a.at)); });
+    return () => controller.abort();
+  }, [botListKey]);
 
   const selectLayout = (layout: UiInterfaceLayout) => {
     setInstallError(null);
@@ -161,6 +180,18 @@ export function UiInterfaceSetting({ bot }: { bot: Bot }) {
           );
         })}
       </div>
+      {apps.length > 0 && <>
+        <h3 className="mt-3 text-[13px] font-semibold text-ink">{t("botPanel.uiInterface.myApps")}</h3>
+        <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1" role="group" aria-label={t("botPanel.uiInterface.myApps")}>
+          {apps.map((app) => {
+            const layout = appLayoutId(app.botId, app.threadId, app.messageId);
+            return <TemplateTile key={layout} title={`${app.title || t("botPanel.uiInterface.untitledApp")} · ${app.botName}`}
+              selected={bot.uiInterfaceLayout === layout} disabled={!canEdit || installingId !== null} onClick={() => selectLayout(layout)}>
+              <div className="flex h-full items-center justify-center bg-inset text-ink-secondary"><Puzzle size={36} strokeWidth={1.4} aria-hidden="true" /></div>
+            </TemplateTile>;
+          })}
+        </div>
+      </>}
       {installError && (
         <p role="alert" className="text-[12px] leading-[16px] text-danger">
           {installError}
