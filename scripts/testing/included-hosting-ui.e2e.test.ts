@@ -148,7 +148,14 @@ async function until<T>(probe: () => Promise<T> | T, what: string, timeoutMs = 3
       .toEqual(["Included hosting", "Included hosting", "Your Netlify"]);
     expect(await buttons(card(bakeryKey))).toEqual(["Preview Bakery order page", "Preview", "Open", "Copy link", "Ask Pepper to change it", "Delete Bakery order page"]);
     expect(await buttons(ownCard)).toContain("Manage on Netlify");
-    await until(() => evaluate(`document.querySelector('${card(bakeryKey)} [data-app-thumb]').getAttribute("data-app-thumb") === "live"`), "the bakery card's live picture");
+    const bakeryThumb = `${card(bakeryKey)} [data-app-thumb]`;
+    await evaluate(`document.querySelector(${JSON.stringify(bakeryThumb)}).scrollIntoView({ block: "center", behavior: "instant" }); true`);
+    await expect.poll(() => evaluate(`(() => {
+      const thumb = document.querySelector(${JSON.stringify(bakeryThumb)});
+      const rect = thumb?.getBoundingClientRect();
+      return { state: thumb?.getAttribute("data-app-thumb"), frame: thumb?.querySelector("iframe")?.src,
+        top: rect?.top, bottom: rect?.bottom, viewport: innerHeight };
+    })()`), { timeout: 30_000 }).toMatchObject({ state: "live", frame: bakery.body.url });
     await shot("page-desktop");
 
     // Preview: the bot's chat on the left, the included app on the right, in the same sandbox as any published site.

@@ -54,6 +54,9 @@ function AppsList() {
   const [included, setIncluded] = useState<PublishedAppsList["included"]>();
   const saved = useLocalApps().apps;
   const nothingYet = apps?.length === 0 && saved?.length === 0;
+  const includedCount = apps && included && (
+    <p data-included-apps={`${included.used}/${included.max}`} className="mb-3 text-[13px] text-ink-secondary">{t("publishedApps.included.used", included)}</p>
+  );
   const [failed, setFailed] = useState(false);
   const back = useRef<HTMLButtonElement>(null);
   const loading = useRef<AbortController | null>(null);
@@ -106,10 +109,11 @@ function AppsList() {
       </ToolPageHeader>
       <div className="min-h-0 flex-1 overflow-y-auto" data-published-apps={apps ? apps.length : "loading"}>
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-10 p-4 sm:p-6">
+          {nothingYet && includedCount}
           <LocalAppsSection place={state.cloudHome ? "cloud" : "computer"} alone={apps?.length === 0} />
           {!nothingYet && <section aria-labelledby="published-apps-title">
           <h2 id="published-apps-title" className={`${SECTION_TITLE} mb-3`}>{t("publishedApps.section.published")}</h2>
-          {apps && included && <p data-included-apps={`${included.used}/${included.max}`} className="mb-3 text-[13px] text-ink-secondary">{t("publishedApps.included.used", included)}</p>}
+          {includedCount}
           {failed && !apps ? (
             <section role="alert" className="px-6 py-16 text-center">
               <p className="text-[14px] text-ink-secondary">{t("publishedApps.loadFailed")}</p>

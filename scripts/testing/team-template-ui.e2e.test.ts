@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { resolveAgentBrowserBinary } from "../../server/browser-engine.ts";
 import { waitForExit } from "../../server/testing/cleanup.ts";
-import { runControlOmb } from "../control-omb.ts";
+import { FIXTURE_STARTER_BOT_NAME, runControlOmb } from "../control-omb.ts";
 import { request } from "../mcp-server.ts";
 import { UI_TOOLS_DIR } from "./control-omb-ui.ts";
 
@@ -44,7 +44,8 @@ describe("additive template imports in the real renderer", () => {
     await control("send", "--bot", info!.botId, "--text", "Keep this original conversation after importing templates.");
     expect(await control("wait", "--bot", info!.botId, "--timeout", "30")).toMatchObject({ status: "settled" });
     const original = await api("/api/bots");
-    // Viewing a chat marks it read at any moment; an import must leave everything else as it was.
+    const chief = original.bots.find((bot: { name: string }) => bot.name === FIXTURE_STARTER_BOT_NAME);
+    expect(chief).toMatchObject({ chiefOfStaff: true, managedSections: expect.arrayContaining(["Existing work", "Personal"]) });
     const withoutReadState = (value: unknown) => JSON.parse(JSON.stringify(value, (key, field) => key === "unread" || key === "lastReadMessageId" ? undefined : field));
     const transcript = await control("messages", "--bot", info!.botId, "--limit", "10");
     const manifest = { format: "openmaus.team", version: 2, team: { name: "Sales crew", members: [
@@ -65,6 +66,7 @@ describe("additive template imports in the real renderer", () => {
       };
       return true;
     })()`);
+    const importedSections: string[] = [];
     for (const source of ["library", "folder"]) {
       await click("New or share");
       if (source === "library") {
@@ -78,13 +80,23 @@ describe("additive template imports in the real renderer", () => {
         // A browser chooses a folder through the input's change handler, not the OS picker; a folder holding the legacy team file.
         await evaluate(`(() => { const input = document.querySelector('[role=dialog] input[type=file]'); const transfer = new DataTransfer(); transfer.items.add(new File([JSON.stringify(window.templateFixture)], 'team.mausteam.json', { type: 'application/json' })); input.files = transfer.files; input.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
         await expect.poll(snapshot, { timeout: 10_000 }).toContain("Outreach writer");
-        await click("Add");
+        await expect.poll(() => evaluate(`(() => {
+          const button = document.querySelector('[role=dialog] button[data-import-add]:enabled');
+          if (!button) return false;
+          button.focus();
+          return document.activeElement === button;
+        })()`), { timeout: 10_000 }).toBe(true);
+        await ui("press", "--keys", "Enter");
       }
       const section = source === "library" ? "Sales crew" : "Sales crew 2";
+      importedSections.push(section);
       await expect.poll(snapshot, { timeout: 10_000 }).toContain(`button "${section}"`);
       const current = await api("/api/bots");
       expect(current.bots.filter((bot: { section?: string }) => bot.section === section)).toHaveLength(2);
-      for (const bot of original.bots) expect(withoutReadState(current.bots.find((value: { id: string }) => value.id === bot.id))).toEqual(withoutReadState(bot));
+      for (const bot of original.bots) {
+        const expected = bot.id === chief.id ? { ...bot, managedSections: [...bot.managedSections, ...importedSections] } : bot;
+        expect(withoutReadState(current.bots.find((value: { id: string }) => value.id === bot.id))).toEqual(withoutReadState(expected));
+      }
       expect(withoutReadState(await control("messages", "--bot", info!.botId, "--limit", "10"))).toEqual(withoutReadState(transcript));
       expect(await snapshot()).toContain('button "Existing work"');
       expect(await snapshot()).toContain('button "Personal"');

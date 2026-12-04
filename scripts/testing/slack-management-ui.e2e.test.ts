@@ -39,29 +39,43 @@ describe("Slack management in agent settings", () => {
     const ui = (verb: string, ...args: string[]) => runControlOmb(["ui", verb, "--ui", fixture.ui, ...args]) as Promise<Record<string, any>>;
     await ui("eval", "--js", ENABLE_ADVANCED_UI);
     const evaluate = async (js: string) => (await ui("eval", "--js", js)).result;
+    await evaluate("document.documentElement.dataset.reducedMotion = 'true'; true");
     const snapshot = async () => (await ui("snapshot")).snapshot as string;
     const click = (name: string) => ui("click", "--name", name);
     const link = () => evaluate("document.querySelector('[data-bot-settings-section=slack] a')?.getAttribute('href') ?? null");
     const row = () => evaluate("Boolean(document.querySelector('[data-bot-settings-section=slack]'))");
-    const openProfile = async () => {
-      const state = await ui("snapshot", "--interactive");
-      const profile = Object.entries(state.refs as Record<string, { role: string; name: string }>)
-        .find(([, entry]) => entry.role === "button" && /Open .+ profile/.test(entry.name));
-      expect(profile).toBeDefined();
-      await ui("click", "--ref", `@${profile![0]}`);
-      await expect.poll(snapshot, { timeout: 10_000 }).toContain("Identity");
+    const profileDialog = '[role=dialog][aria-labelledby=bot-settings-title]';
+    const closeProfile = async () => {
+      expect(await evaluate(`(() => {
+        const dialog = document.querySelector(${JSON.stringify(profileDialog)});
+        dialog?.focus();
+        return document.activeElement === dialog;
+      })()`)).toBe(true);
+      await ui("press", "--keys", "Escape");
+      await expect.poll(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(profileDialog)}))`), { timeout: 10_000 }).toBe(false);
+    };
+    const openProfile = async (name: string) => {
+      const label = JSON.stringify(`Open ${name}'s profile`);
+      await expect.poll(() => evaluate(`(() => {
+        const button = [...document.querySelectorAll('[data-chathead-pill] button')].find(button => button.getAttribute('aria-label') === ${label});
+        if (!button) return false;
+        button.focus();
+        return document.activeElement === button;
+      })()`), { timeout: 10_000 }).toBe(true);
+      await ui("press", "--keys", "Enter");
+      await expect.poll(() => evaluate("Boolean(document.querySelector('[role=dialog] [data-bot-settings-section=identity]'))"), { timeout: 10_000 }).toBe(true);
     };
     // Availability is read when settings open, so each mode reopens them.
     const reopen = async (mode: string) => {
-      await click("Close settings");
+      await closeProfile();
       await evaluate(`window.slackFixture.mode = ${JSON.stringify(mode)}; true`);
       const before = await evaluate("window.slackFixture.requests.length") as number;
-      await openProfile();
+      await openProfile("Pepper");
       await expect.poll(() => evaluate("window.slackFixture.requests.length"), { timeout: 10_000 }).toBeGreaterThan(before);
     };
 
     // The real API on this local fixture answers { available: false }: no Slack row at all.
-    await openProfile();
+    await openProfile("Pepper");
     const real = await fetch(`${fixture.url}/api/bots/${fixture.botId}/slack-management`);
     expect(real.status).toBe(200);
     expect(await real.json()).toEqual({ available: false });
@@ -110,7 +124,7 @@ describe("Slack management in agent settings", () => {
     await reopen("pending");
     await expect.poll(() => evaluate("window.slackFixture.pending.length"), { timeout: 10_000 }).toBe(1);
     expect(await row()).toBe(false);
-    await click("Close settings");
+    await closeProfile();
     await runControlOmb(["new-bot", "--name", "Slack Juniper", "--url", fixture.url]);
     const saved = await fetch(`${fixture.url}/api/bots?messages=0`).then((response) => response.json()) as { bots: Array<{ id: string; name: string }> };
     const second = saved.bots.find((bot) => bot.name === "Slack Juniper")!;
@@ -123,7 +137,7 @@ describe("Slack management in agent settings", () => {
     expect(sidebarRow).toBeDefined();
     await ui("click", "--ref", `@${sidebarRow![0]}`);
     await evaluate("window.slackFixture.mode = 'ready'; true");
-    await openProfile();
+    await openProfile(second.name);
     await expect.poll(row, { timeout: 10_000 }).toBe(true);
     // Slack is still the open section from the first agent's settings.
     await evaluate("document.querySelector('[data-bot-settings-section=slack] > button[aria-expanded=false]')?.click(); true");

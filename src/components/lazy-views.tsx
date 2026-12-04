@@ -1,6 +1,7 @@
 import { lazyScreen } from "./lazy-screens";
 
 // Mode-specific, onboarding, and preview views kept out of the initial App chunk and loaded on demand when shown.
+export const BotInterfaceView = lazyScreen("BotInterfaceView", async () => (await import("./BotInterfaceView")).BotInterfaceView);
 export const GroupView = lazyScreen("GroupView", async () => (await import("./GroupView")).GroupView);
 export const RoomFeedView = lazyScreen("RoomFeedView", async () => (await import("./room-feed/RoomFeedView")).RoomFeedView);
 export const ForkPanel = lazyScreen("ForkPanel", async () => (await import("./ForkPanel")).ForkPanel);

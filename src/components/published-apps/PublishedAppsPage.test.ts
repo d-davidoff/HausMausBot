@@ -295,11 +295,11 @@ describe("apps on the hosting the Cloud plan includes", () => {
 
   it("keeps the count beside the empty page, so a new plan says what it includes", async () => {
     apps = [];
-    saved = [SAVED];
+    saved = [];
     included = { used: 0, max: 5 };
     await show();
     expect(host.querySelector("[data-included-apps]")?.textContent).toBe("0 of 5 apps included in your plan");
-    expect(host.textContent).toContain("Nothing published yet");
+    expect(host.querySelector("[data-apps-empty]")?.textContent).toContain("No apps yet");
   });
 });
 

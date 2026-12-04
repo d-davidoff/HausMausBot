@@ -47,15 +47,21 @@ interface SavedBot { id: string; name: string; toolScope?: { allow?: string[]; d
       select.value = ${JSON.stringify(value)}; select.dispatchEvent(new Event('change', { bubbles: true })); return true;
     })()`);
     const fill = async (name: string, text: string) => {
+      const selector = JSON.stringify(`textarea[aria-label=${JSON.stringify(name)}]:enabled`);
+      await expect.poll(() => evaluate(`Boolean(document.querySelector(${selector}))`), { timeout: 10_000 }).toBe(true);
       // Use the native setter for a deterministic React change, as in the
       // existing UI tests; saving still uses the real button and API.
       await evaluate(`(() => {
-        const input = document.querySelector('textarea[aria-label=' + ${JSON.stringify(JSON.stringify(name))} + ']');
-        if (!input || input.disabled) throw new Error('Selection field unavailable: ' + ${JSON.stringify(name)} + ', proposed ' + ${JSON.stringify(text)} + ', status ' + document.querySelector('[role=status]')?.textContent);
+        const input = document.querySelector(${selector});
+        if (!input) throw new Error('Selection field unavailable: ' + ${JSON.stringify(name)});
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ${JSON.stringify(text)});
         input.dispatchEvent(new Event('input', { bubbles: true })); return true;
       })()`);
     };
+    const waitForEditor = (status: string) => expect.poll(() => evaluate(`(() => {
+      const selection = document.querySelector('select[aria-label="Tool selection"]:enabled');
+      return selection?.closest('label')?.parentElement?.querySelector('[role=status]')?.textContent ?? null;
+    })()`), { timeout: 10_000 }).toBe(status);
     const scope = async (id = first.id) => (await bots()).find(bot => bot.id === id)?.toolScope;
     await selectBot(first.name); await click("Open settings"); await click("Access");
     expect(await snapshot()).toContain("All current tools");
@@ -65,7 +71,7 @@ interface SavedBot { id: string; name: string; toolScope?: { allow?: string[]; d
     await click("Save tool selection");
     const selected = { allow: ["native:*", "mcp:mail:read_notes"], deny: ["mcp:mail:send"] };
     await expect.poll(() => scope()).toEqual(selected);
-    await expect.poll(snapshot, { timeout: 10_000 }).toContain("Custom selection saved");
+    await waitForEditor("Custom selection saved");
 
     await fill("Allow (one per line)", "native:read*");
     expect(await evaluate("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Save tool selection')?.disabled")).toBe(true);
@@ -75,9 +81,10 @@ interface SavedBot { id: string; name: string; toolScope?: { allow?: string[]; d
     expect(await snapshot()).toContain("This AI cannot limit native tools");
     await click("Save tool selection");
     await expect.poll(() => scope()).toEqual({ allow: [], deny: ["mcp:mail:send"] });
-    await expect.poll(snapshot).toContain("No tools selected");
+    await waitForEditor("No tools selected");
     await mode("all"); await click("Save tool selection");
     await expect.poll(() => scope()).toBeUndefined();
+    await waitForEditor("All current tools");
 
     // A rejected save must leave the server and saved status unrestricted,
     // while keeping the edit available for a successful retry.
@@ -91,11 +98,13 @@ interface SavedBot { id: string; name: string; toolScope?: { allow?: string[]; d
       }; return true;
     })()`);
     await mode("custom"); await fill("Allow (one per line)", "native:*");
+    expect(await evaluate(`document.querySelector('textarea[aria-label="Exclude (one per line)"]')?.value`)).toBe("");
     await click("Save tool selection");
     await expect.poll(snapshot).toContain("Fixture selection rejected");
     expect(await scope()).toBeUndefined();
     await click("Save tool selection");
     await expect.poll(() => scope()).toEqual({ allow: ["native:*"], deny: [] });
+    await waitForEditor("Custom selection saved");
 
     // Hold a failure across a real bot switch. Its late error and draft
     // cannot populate the second bot's editor or write to that bot.
@@ -112,7 +121,7 @@ interface SavedBot { id: string; name: string; toolScope?: { allow?: string[]; d
     await expect.poll(snapshot).toContain("Saving tool selection…");
     await selectBot(second.name);
     await click("Open settings"); await click("Access");
-    await expect.poll(snapshot).toContain("All current tools");
+    await waitForEditor("All current tools");
     await evaluate("window.rejectSelection(); true");
     expect(await snapshot()).not.toContain("Late first-bot error");
     expect(await scope(second.id)).toBeUndefined();
