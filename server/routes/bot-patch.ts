@@ -30,7 +30,7 @@ import type { ProviderRegistry } from "../harness/registry.ts";
 import type { hostedModelPolicy } from "../hosted-models.ts";
 import { heldFrom } from "../host/room-reads.ts";
 import { unreadTargetTask } from "../task-record.ts";
-import { MAX_MCP_SERVERS, mcpServerNameError } from "../mcp-registry.ts";
+import { MAX_MCP_SERVERS_TOTAL, mcpServerNameError } from "../mcp-registry.ts";
 import { mainThreadChoicePatch } from "../main-thread.ts";
 import type { MemoryUpkeep } from "../memory-upkeep.ts";
 import { phoneAppsFor } from "../phones/access.ts";
@@ -401,7 +401,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       }
       if (body.mcpServers !== undefined) {
         if (auth.kind === "session" && !sessions.isLive(auth.session.id)) {
-          return json(res, 401, { error: "unauthorized: this session has expired or was revoked" });
+          return json(res, 401, userError("serverError.auth.sessionRevoked"));
         }
         if (body.mcpServers === null) {
           requestedMcpServers = undefined;
@@ -409,8 +409,8 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
           return json(res, 400, { error: "mcpServers must be a list of server names, or null" });
         } else {
           requestedMcpServers = [...new Set(body.mcpServers as string[])];
-          if (requestedMcpServers.length > MAX_MCP_SERVERS) {
-            return json(res, 400, { error: `Select at most ${MAX_MCP_SERVERS} MCP servers.` });
+          if (requestedMcpServers.length > MAX_MCP_SERVERS_TOTAL) {
+            return json(res, 400, { error: `Select at most ${MAX_MCP_SERVERS_TOTAL} MCP servers.` });
           }
         }
         patch.mcpServers = requestedMcpServers;
@@ -750,7 +750,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       }
       if (Object.hasOwn(body, "toolScope")) {
         if (auth.kind === "session" && !sessions.isLive(auth.session.id)) {
-          return json(res, 401, { error: "unauthorized: this session has expired or was revoked" });
+          return json(res, 401, userError("serverError.auth.sessionRevoked"));
         }
         if (toolScopeWidens(freshBrowserBot?.toolScope, patch.toolScope) && auth.kind === "loopback" && !DESKTOP_MANAGED && !browserOrigin && store.bots.some((candidate) => candidate.busy)) {
           return json(res, 409, { error: "A bot is working right now, so this change has to come from the desktop app or a paired device. Try again once every bot is idle." });
@@ -763,7 +763,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       }
       if (body.mcpServers !== undefined) {
         if (auth.kind === "session" && !sessions.isLive(auth.session.id)) {
-          return json(res, 401, { error: "unauthorized: this session has expired or was revoked" });
+          return json(res, 401, userError("serverError.auth.sessionRevoked"));
         }
         if (Array.isArray(freshBrowserBot?.mcpServers) &&
             (requestedMcpServers === undefined || requestedMcpServers.some((name) => !freshBrowserBot.mcpServers!.includes(name))) &&

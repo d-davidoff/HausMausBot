@@ -1,8 +1,9 @@
 import { cloudAsleep, onCloudPower } from "../lib/cloud-power";
 import { api, ApiError, retryRequest, snapshotArrays } from "./api"; import { serverFetch } from "@/lib/relay-server";
-import { cancelGroupQueued, steerGroupQueued } from "./group-queue-actions";
+import { cancelGroupQueued, steerGroupQueued } from "./group-queue-actions"; import { claudeSignInWay, type ClaudeSignInWay } from "@/lib/claude-sign-in";
 import { capHeldInBackground, loadOlderPage, MESSAGE_PAGE_SIZE, olderThanHeld, reduceOlderMessages, reduceTrimHeldMessages } from "./message-history"; import { EMPTY_DEPARTMENT_META, type DepartmentMetaSnapshot } from "../../shared/departments";
 import { readChatSnapshot } from "./chat-snapshot";
+import { appendPeripheralUpdate, peripheralUpdate } from "./peripheral-snapshot";
 import { followHeldTails, noteAppPagePatch } from "./held-tails";
 export { MESSAGE_PAGE_SIZE } from "./message-history";
 import { addForkOptimistic, reduceForkPanel, removeForkOptimistic, runForkEffect, type ForkPanelAction, type ForkPanelState } from "./fork-panel";
@@ -104,7 +105,7 @@ export interface OptionCardData extends Pick<WireOptionCard, "fixedOptions" | "l
   routineRequest?: RoutineRequestCardData;
   skillRequest?: SkillRequestCardData;
   outboundRequest?: { tool: string; app: string | null; calls?: Array<{ app: string | null; label: string }> };
-  teamMemoryRequest?: { section: string; entryId: string; kind: string; revision?: string };
+  teamMemoryRequest?: { section: string; entryId: string; kind: string; revision?: string; forget?: true };
   profileRequest?: ProfileRequestCardData;
   modelRequest?: ModelRequestCardData;
   teamSetupRequest?: import("../../shared/team-setup").TeamSetupRequest;
@@ -117,7 +118,7 @@ export type SecretRequestCardData = Omit<import("../../shared/wire").SecretReque
 
 export type ComputerControlState = { held: boolean; helpReason: string | null; help?: import("../../shared/wire").ComputerHelpRef | null };
 
-export interface Message extends Pick<import("../../shared/wire").WireMessage, "widget" | "app" | "automated" | "waitId" | "fromApp" | "pointed" | "routedBy" | "quickModel" | "automation" | "publishedPage" | "template" | "sender" | "setupSuggestion" | "settingsCard" | "emailDraft" | "helperIntro" | "helperFollowup" | "setupOffer" | "savedSteps" | "setupChoices" | "setupChoicesPending" | "setupChoicesUpdating" | "setupRequest" | "relay" | "inbox" | "sentDirectly" | "doneWhen" | "checkBack" | "checkRound" | "handoff" | "bugReport" | "engineCompaction" | "stoppedBy" | "askedBy"> {
+export interface Message extends Pick<import("../../shared/wire").WireMessage, "widget" | "app" | "automated" | "waitId" | "fromApp" | "pointed" | "routedBy" | "quickModel" | "automation" | "publishedPage" | "template" | "media" | "sender" | "setupSuggestion" | "settingsCard" | "emailDraft" | "draftBlock" | "helperIntro" | "helperFollowup" | "setupOffer" | "savedSteps" | "setupChoices" | "setupChoicesPending" | "setupChoicesUpdating" | "setupRequest" | "relay" | "inbox" | "reach" | "handoffRefused" | "sentDirectly" | "doneWhen" | "checkBack" | "checkRound" | "handoff" | "bugReport" | "engineCompaction" | "stoppedBy" | "askedBy"> {
   id: string;
   role: "bot" | "user";
   kind: "text" | "options" | "activity" | "screen" | "connector" | "secret" | "signin" | "routine.run" | "goal.run" | "burst" | "digest" | "compaction" | "call" | "widget" | "app";
@@ -198,14 +199,14 @@ export interface GroupTask {
   unread?: boolean;
   lastReadMessageId?: string;
   origin?: import("../../shared/wire").ForkOrigin;
-  title: string;
+  title: string; titleMode?: "automatic" | "manual";
   createdAt: number;
   pinnedCwd?: string | null;
   pinnedMessageId?: string;
   pinned?: boolean;
   updatedAt?: number;
   turnTimeoutMinutes?: number;
-  archivedAt?: number; activity?: "waiting-on-you"; closedAt?: number; closedBy?: import("../../shared/room-threads").RoomThreadCloser;
+  archivedAt?: number; activity?: "waiting-on-you"; closedAt?: number; closedBy?: import("../../shared/room-threads").RoomThreadCloser; owner?: import("../../shared/room-threads").RoomThreadOwner;
   lastThreadOrderAt?: number;
   working?: boolean;
   busyBotId?: string | null;
@@ -247,7 +248,7 @@ export interface Task extends Pick<WireTask, "heldUnread" | "private" | "shared"
   surface?: "cloud" | "vm" | "local" | "browser";
   surfaceAuto?: true;
   openedBy?: ThreadOpener;
-  closedBy?: ThreadCloser;
+  closedBy?: ThreadCloser; /** A room thread's: when it was closed, and the person who owns it. */ closedAt?: number; owner?: import("../../shared/room-threads").RoomThreadOwner;
   archivedAt?: number;
   snoozedUntil?: number;
 }
@@ -259,6 +260,7 @@ export interface ThreadOpener {
   at: number; burstId?: string;
 }
 
+export type RoomThreadOwner = import("../../shared/room-threads").RoomThreadOwner;
 export interface ThreadCloser {
   botId: string;
   name: string;
@@ -275,7 +277,7 @@ export interface TaskUsage {
   context?: { tokens: number; window?: number };
 }
 
-export interface Bot extends DefaultBotFields, Pick<WireBot, "uiInterfaceLayout" | "uiInterfaceWebsiteUrl" | "mascotFaceColor" | "mascotBodyColor" | "mascotMaterial" | "access" | "yourAccess" | "onlyPeopleAdded" | "departmentShared" | "voicePlaybackRate" | "liveOverride" | "newThreadModel"> {
+export interface Bot extends DefaultBotFields, Pick<WireBot, "uiInterfaceLayout" | "uiInterfaceWebsiteUrl" | "mascotFaceColor" | "mascotBodyColor" | "mascotMaterial" | "access" | "yourAccess" | "onlyPeopleAdded" | "departmentShared" | "departmentPlusPeople" | "voicePlaybackRate" | "liveOverride" | "newThreadModel"> {
   toolScope?: ToolScope;
   waitingForTeammates?: boolean;
   id: string;
@@ -418,19 +420,19 @@ export interface InstanceInfo extends InstanceEndpointInfo {
   driverKind: string;
   displayName: string;
   icon?: import("../../shared/provider-icon").ProviderIcon; /** An OpenAI-compatible server recognised as Ollama. */ serverKind?: "ollama";
-  readOnly?: boolean;
+  readOnly?: boolean; /** On a Team Cloud: a Claude subscription account each person signs in to with their own (`own-auth`). */ ownSignIn?: boolean;
   trialCredit?: "active" | "used_up" | "ended";
   managed?: { organizationId: string; organizationName: string };
   policy?: { organizationName: string; reason: string; team?: boolean };
   snapshot: {
     state: "available" | "unavailable";
     reason?: string;
-    authenticated?: boolean; /** Its status check could not finish (a busy machine): not a sign that it is missing. */ busy?: true; /** Installed, not yet confirmed. */ unverified?: true; /** The CLI path runs another program, not this engine's CLI. */ notEngineCli?: true; /** Runs Google's native Antigravity CLI. */ nativeCli?: true; /** Its runtime is being installed now. */ installing?: true;
+    authenticated?: boolean; /** Its status check could not finish (a busy machine): not a sign that it is missing. */ busy?: true; /** Installed, not yet confirmed. */ unverified?: true; /** The CLI path runs another program, not this engine's CLI. */ notEngineCli?: true; /** Runs Google's native Antigravity CLI. */ nativeCli?: true; /** Runs the Antigravity CLI the person installed on that machine themselves. */ ownCli?: true; /** Its runtime is being installed now. */ installing?: true; /** Its runtime is not installed yet. */ missing?: true; /** With `missing`: the person's own CLI found there, too old. */ oldCli?: { path: string; version: string };
     chatgptPlan?: boolean;
     /** Ready only through OpenCode's free no-login models: a backup, never "an AI already works". */
     freeFallback?: boolean;
     authenticationUnavailableReason?: string;
-    account?: { email?: string; organization?: string; method?: "login" | "api-key" };
+    account?: { email?: string; organization?: string; method?: "login" | "api-key" | "token"; plan?: string; signInEndsAt?: string };
     version?: string | null;
     update?: { title: string; message: string; command?: string; serverInstall?: false };
     billing?: "metered" | "subscription";
@@ -470,9 +472,9 @@ export interface InstanceInfo extends InstanceEndpointInfo {
 export type AppSettingsSection = SettingsPageId
   | "desktopWorkspaces" | "organization" | "cloudAccount" | "experimental" | "connections" | "decisionModel" | "imageGeneration"
   | "engines" | "companion" | "remote" | "computer" | "logins" | "botAccess" | "activity" | "backups" | "workspaces"
-  | "skills" | "import" | "updates" | "phone";
+  | "skills" | "import" | "updates" | "phone" | "notifications";
 export type SettingsPageId = "overview" | "devices" | "ai" | "bots" | "desktops" | "vault" | "usage" | "transfer" | "storage" | "data" | "people"
-  | "installations" | "account" | "plan" | "app" | "general" | "appearance" | "features";
+  | "installations" | "account" | "plan" | "app" | "general" | "appearance" | "privacy" | "features";
 
 export type BotSettingsSection =
   | "ui-interface"
@@ -505,7 +507,8 @@ export interface AppState {
   bots: Bot[];
   groups: Group[];
   sections?: string[]; departmentMeta: DepartmentMetaSnapshot;
-  instances: InstanceInfo[];
+  instances: InstanceInfo[]; /** How this viewer signs Claude in, from the last read of the AI list. */ claudeSignIn?: ClaudeSignInWay;
+  instancesLoaded: boolean;
   modelVariantSessions: Record<string, ModelVariantSession>;
   config: ConfigStatus | null;
   liveCall: LiveCallState | null;
@@ -601,6 +604,7 @@ export type Action =
   | { type: "showFiles"; suggest?: string[] }
   | { type: "showBotInterface"; botId: string; keepSettingsOpen?: boolean }
   | { type: "showChat" }
+  | { type: "peripheralSnapshot"; snapshot: Action; updates: readonly Action[] }
   | { type: "routinesHydrated"; routines: Routine[]; runs: RoutineRun[]; since?: number; runLimits?: RoutineRunLimits }
   | { type: "routinesLoadFailed" } | { type: "routineRunsLoaded"; runs: RoutineRun[]; from?: number; to?: number }
   | { type: "routinePatched"; routine: Routine }
@@ -656,7 +660,7 @@ export type Action =
   | { type: "deleteGroupTask"; groupId: string; threadId: string }
   | { type: "interruptGroup"; groupId: string; threadId?: string; onError?: () => void }
   | { type: "setGroupHold"; groupId: string; botId: string; held: boolean }
-  | { type: "instances"; instances: InstanceInfo[] }
+  | { type: "instances"; instances: InstanceInfo[]; claudeSignIn?: ClaudeSignInWay }
   | { type: "configStatus"; config: ConfigStatus }
   | { type: "liveCall"; call: LiveCallState | null }
   /** Applied only if no live.call frame landed and no later lookup answered while it was out. */
@@ -1022,6 +1026,8 @@ function reduceApp(state: AppState, action: Action): AppState {
         filesSuggest: action.type === "showFiles" && action.suggest?.length ? action.suggest : null, webPanelId: action.type === "showWebPanel" ? action.id : state.webPanelId,
         settingsOpen: false, computerOpen: false, inspectorOpen: false, activityOpen: false, appSettingsOpen: false, pluginsOpen: false,
       };
+    case "peripheralSnapshot":
+      return action.updates.reduce(reducer, reducer(state, action.snapshot));
     case "routinesHydrated":
       return { ...state, routines: action.routines, routineRuns: trimRoutineRuns(action.runs), routineRunsSince: action.since ?? null, routinesLoadState: "ready", routineRunLimits: action.runLimits };
     case "routinesLoadFailed":
@@ -1088,8 +1094,11 @@ function reduceApp(state: AppState, action: Action): AppState {
         : state.activeView;
       return { ...state, groups, selectedId, activeView };
     }
-    case "instances":
-      return { ...state, instances: action.instances };
+    case "instances": {
+      const supported = new Set(action.instances.filter(instance => instance.capabilities?.modelVariants).map(instance => instance.instanceId));
+      const modelVariantSessions = Object.fromEntries(Object.entries(state.modelVariantSessions).filter(([, session]) => supported.has(session.instanceId)));
+      return { ...state, instances: action.instances, instancesLoaded: true, modelVariantSessions, ...(action.claudeSignIn ? { claudeSignIn: action.claudeSignIn } : {}) };
+    }
     case "configStatus":
       return sameJson(state.config, action.config) ? state : { ...state, config: action.config };
     case "liveCall":
@@ -1223,7 +1232,7 @@ function reduceApp(state: AppState, action: Action): AppState {
       if ((switchedThread || (before.awaitingThreadSnapshot && action.bot.threadId === before.threadId)) &&
           Array.isArray(action.bot.messages)) {
         // The slim deletion broadcast can beat the full snapshot; later duplicate snapshots must not overwrite newer messages.
-        return reducer(switching, { type: "taskSwitched", bot: { ...before, ...action.bot, computer: action.bot.computer, section: action.bot.section, toolScope: action.bot.toolScope, managedSections: action.bot.managedSections, messages: action.bot.messages, browserProfile: action.bot.browserProfile, vpsAlias: action.bot.vpsAlias, phoneApps: action.bot.phoneApps, onlyPeopleAdded: action.bot.onlyPeopleAdded, departmentShared: action.bot.departmentShared, liveVoice: action.bot.liveVoice, newThreadModel: action.bot.newThreadModel } });
+        return reducer(switching, { type: "taskSwitched", bot: { ...before, ...action.bot, computer: action.bot.computer, section: action.bot.section, toolScope: action.bot.toolScope, managedSections: action.bot.managedSections, messages: action.bot.messages, browserProfile: action.bot.browserProfile, vpsAlias: action.bot.vpsAlias, phoneApps: action.bot.phoneApps, onlyPeopleAdded: action.bot.onlyPeopleAdded, departmentShared: action.bot.departmentShared, departmentPlusPeople: action.bot.departmentPlusPeople, liveVoice: action.bot.liveVoice, newThreadModel: action.bot.newThreadModel } });
       }
       const patched = updateBot(switching, action.bot.id, (b) => ({
         ...b,
@@ -1236,7 +1245,7 @@ function reduceApp(state: AppState, action: Action): AppState {
         computer: action.bot.computer,
         toolScope: action.bot.toolScope,
         section: action.bot.section, managedSections: action.bot.managedSections,
-        vpsAlias: action.bot.vpsAlias, phoneApps: action.bot.phoneApps, onlyPeopleAdded: action.bot.onlyPeopleAdded, departmentShared: action.bot.departmentShared, liveVoice: action.bot.liveVoice, liveOverride: action.bot.liveOverride, newThreadModel: action.bot.newThreadModel,
+        vpsAlias: action.bot.vpsAlias, phoneApps: action.bot.phoneApps, onlyPeopleAdded: action.bot.onlyPeopleAdded, departmentShared: action.bot.departmentShared, departmentPlusPeople: action.bot.departmentPlusPeople, liveVoice: action.bot.liveVoice, liveOverride: action.bot.liveOverride, newThreadModel: action.bot.newThreadModel,
         tasks: action.bot.tasks ? mergeTaskStamps(b.tasks, action.bot.tasks) : b.tasks,
         // Old approvals must never be sent to the replacement thread while its transcript loads.
         messages: switchedThread ? [] : b.messages,
@@ -1401,8 +1410,10 @@ function reduceApp(state: AppState, action: Action): AppState {
       const owner = state.bots.find((bot) => bot.threadId === event.threadId || bot.tasks?.some((task) => task.threadId === event.threadId));
       if (!owner) return state;
       const selection = currentTaskBot(owner, event.threadId).modelSelection;
+      const instance = state.instances.find((candidate) => candidate.instanceId === selection.instanceId);
+      // Keep early discoveries until the first instance snapshot can confirm capability.
       if (selection.instanceId !== event.providerInstanceId ||
-          !state.instances.find((instance) => instance.instanceId === selection.instanceId)?.capabilities?.modelVariants) return state;
+          ((state.instancesLoaded || instance) && !instance?.capabilities?.modelVariants)) return state;
       const previous = state.modelVariantSessions[event.threadId];
       if (event.type === "turn.started") {
         if (previous && (previous.turnId === event.turnId || Date.parse(previous.startedAt) > Date.parse(event.createdAt))) return state;
@@ -1776,7 +1787,7 @@ function reduceApp(state: AppState, action: Action): AppState {
         ),
       }));
     case "renameGroupTask":
-      return patchGroupTask(state, action.groupId, action.threadId, { title: action.title });
+      return patchGroupTask(state, action.groupId, action.threadId, { title: action.title, titleMode: "manual" });
     case "pinGroupTask":
       return patchGroupTask(state, action.groupId, action.threadId, { pinned: action.pinned ? true : undefined });
     case "archiveGroupTask":
@@ -1891,6 +1902,7 @@ export const initialState: AppState = {
   groups: [],
   sections: [], departmentMeta: EMPTY_DEPARTMENT_META,
   instances: [],
+  instancesLoaded: false,
   config: null,
   liveCall: null,
   liveCallVersion: 0,
@@ -2101,16 +2113,11 @@ export async function loadSnapshotBoundary<Key extends string>(
   peripherals: readonly PeripheralSnapshotLoad<Key>[],
   onPeripheralFailure: (part: PeripheralSnapshotLoad<Key>, error: Error) => void,
 ): Promise<boolean> {
-  const [chat, ...settledPeripherals] = await Promise.allSettled([
-    loadChat(),
-    ...peripherals.map((part) => part.load()),
-  ]);
-  settledPeripherals.forEach((result, index) => {
-    if (result.status === "rejected") {
-      onPeripheralFailure(peripherals[index]!, normalizeSnapshotFailure(result.reason));
-    }
-  });
-  return chat.status === "fulfilled";
+  const chat = Promise.resolve().then(loadChat);
+  for (const part of peripherals) {
+    void Promise.resolve().then(part.load).catch((error) => onPeripheralFailure(part, normalizeSnapshotFailure(error)));
+  }
+  return chat.then(() => true, () => false);
 }
 
 export function runtimeFrameAction(event: RuntimeEvent): Action | null {
@@ -2928,29 +2935,35 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     type PeripheralKey = "instances" | "config" | "routines" | "webhooks" | "notifications";
     type PeripheralPart = {
       key: PeripheralKey;
-      request: () => Promise<() => void>;
+      request: () => Promise<(updates: readonly Action[]) => void>;
     };
     type PeripheralRefresh = {
       attempt: number;
       generation: number;
       timer: ReturnType<typeof setTimeout> | null;
       version: number;
+      updates: Action[] | null;
     };
     const peripheralRefresh = new Map<PeripheralKey, PeripheralRefresh>();
     const refreshState = (key: PeripheralKey) => {
       let current = peripheralRefresh.get(key);
       if (!current) {
-        current = { attempt: 0, generation: 0, timer: null, version: 0 };
+        current = { attempt: 0, generation: 0, timer: null, version: 0, updates: null };
         peripheralRefresh.set(key, current);
       }
       return current;
     };
+    const applyPeripheralSnapshot = (snapshot: Action, updates: readonly Action[]) =>
+      rawDispatch(updates.length ? { type: "peripheralSnapshot", snapshot, updates } : snapshot);
     const peripheralParts: PeripheralPart[] = [
       {
         key: "instances",
         request: async () => {
-          const answer = await unlessRefused<{ instances: InstanceInfo[] } | null>("/api/instances", async () => snapshotArrays<{ instances: InstanceInfo[] }>(await api("/api/instances"), "instances"), null);
-          return () => { if (answer && !sameJson(store.getState().instances, answer.instances)) rawDispatch({ type: "instances", instances: answer.instances }); };
+          const answer = await unlessRefused<{ instances: InstanceInfo[]; claudeSignIn?: unknown } | null>("/api/instances", async () => snapshotArrays<{ instances: InstanceInfo[] }>(await api("/api/instances"), "instances"), null);
+          return () => {
+            const { instances, instancesLoaded, claudeSignIn } = store.getState(), way = claudeSignInWay(answer?.claudeSignIn);
+            if (answer && (!instancesLoaded || claudeSignIn !== way || !sameJson(instances, answer.instances))) rawDispatch({ type: "instances", instances: answer.instances, claudeSignIn: way });
+          };
         },
       },
       {
@@ -2964,22 +2977,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         key: "routines",
         request: async () => {
           const since = Date.now() - ROUTINE_RUNS_WINDOW_MS, answer = await api(`/api/routines?since=${since}`), { routines, runs } = snapshotArrays(answer, "routines", "runs");
-          return () => rawDispatch({ type: "routinesHydrated", routines, runs, since, runLimits: answer.runLimits });
+          return updates => applyPeripheralSnapshot({ type: "routinesHydrated", routines, runs, since, runLimits: answer.runLimits }, updates);
         },
       },
       {
         key: "notifications",
         request: async () => {
           const { notifications } = await api("/api/notifications");
-          return () => rawDispatch({ type: "notificationsHydrated", notifications: Array.isArray(notifications) ? notifications : [] });
+          return updates => applyPeripheralSnapshot({ type: "notificationsHydrated", notifications: Array.isArray(notifications) ? notifications : [] }, updates);
         },
       },
       ...(window.ogb?.remoteClient?.active ? [] : [{
         key: "webhooks",
         request: async () => {
           const { webhooks, attempts, ingress } = snapshotArrays(await api("/api/webhooks"), "webhooks");
-          return () =>
-            rawDispatch({ type: "webhooksHydrated", webhooks, attempts: attempts ?? [], ingress });
+          return updates => applyPeripheralSnapshot({ type: "webhooksHydrated", webhooks, attempts: attempts ?? [], ingress }, updates);
         },
       } satisfies PeripheralPart]),
     ];
@@ -2996,13 +3008,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       refresh.attempt += 1;
       refresh.timer = setTimeout(() => {
         refresh.timer = null;
-        const retry = () => void loadPeripheral(part, true).catch((nextError) => schedulePeripheralRetry(part, nextError));
+        const retry = () => void loadPeripheral(part).catch((nextError) => schedulePeripheralRetry(part, nextError));
         // A Cloud home asleep: retry once it is awake again, never wake it for this.
         if (!cloudAsleep()) return retry();
         const stop = onCloudPower((asleep) => { if (!asleep) { stop(); if (alive) retry(); } });
       }, delay);
     };
-    const loadPeripheral = async (part: PeripheralPart, protectLiveFrames: boolean): Promise<void> => {
+    const loadPeripheral = async (part: PeripheralPart): Promise<void> => {
       const refresh = refreshState(part.key);
       if (refresh.timer) {
         clearTimeout(refresh.timer);
@@ -3010,24 +3022,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       const generation = ++refresh.generation;
       const version = refresh.version;
+      refresh.updates = part.key === "config" || part.key === "instances" ? null : [];
       try {
         const apply = await part.request();
+        if (!alive) return;
+        store.flushFrames();
         if (!alive || refresh.generation !== generation) return;
-        // A retry must never replace a live patch that arrived after its request began.
-        if (protectLiveFrames && refresh.version !== version) {
+        if (refresh.version !== version && !refresh.updates) {
           schedulePeripheralRetry(part);
           return;
         }
-        apply();
+        apply(refresh.updates ?? []);
         refresh.attempt = 0;
       } catch (error) {
         // A newer refresh owns this lane now.
         if (!alive || refresh.generation !== generation) return;
         throw normalizeSnapshotFailure(error);
+      } finally {
+        if (refresh.generation === generation) refresh.updates = null;
       }
-    };
-    const bumpPeripheralVersion = (...keys: PeripheralKey[]) => {
-      for (const key of keys) refreshState(key).version += 1;
     };
     const loadAll = async (): Promise<boolean> => {
       const navigationAtStart = selectionRevision.current;
@@ -3059,7 +3072,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         });
       const peripherals = peripheralParts.map((part) => ({
         key: part.key,
-        load: () => loadPeripheral(part, false),
+        load: () => loadPeripheral(part),
       }));
       const chatReady = await loadSnapshotBoundary(chat, peripherals, (failed, error) => {
         const part = partByKey.get(failed.key);
@@ -3110,15 +3123,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
     const stopFrames = store.handleFrames((frame) => { handleFrame(frame); stateRef.current = store.getState(); });
     handleFrame = (frame) => {
-      if (frame.kind === "config") bumpPeripheralVersion("config", "instances");
-      else if (frame.kind === "routine" || frame.kind === "routine.deleted" || frame.kind === "routine.run") {
-        bumpPeripheralVersion("routines");
-      } else if (
-        frame.kind === "webhook" ||
-        frame.kind === "webhook.attempt" ||
-        frame.kind === "webhook.deleted"
-      ) {
-        bumpPeripheralVersion("webhooks");
+      if (frame.kind === "config") {
+        refreshState("config").version++;
+        refreshState("instances").version++;
+      }
+      const update = peripheralUpdate(frame);
+      if (update) {
+        const refresh = refreshState(update.key);
+        refresh.version++;
+        refresh.updates = appendPeripheralUpdate(refresh.updates, update.action);
+        rawDispatch(update.action);
+        return;
       }
       switch (frame.kind) {
         case "sections": rawDispatch({ type: "sections", sections: frame.sections }); break;
@@ -3182,30 +3197,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           );
           rawDispatch({ type: "notificationReceived", entry: frame.notification });
           break;
-        case "notifications.read":
-          bumpPeripheralVersion("notifications");
-          rawDispatch({ type: "notificationsRead", ids: frame.ids });
-          break;
         case "group.deleted":
           rawDispatch({ type: "groupDeleted", groupId: frame.groupId });
-          break;
-        case "routine":
-          rawDispatch({ type: "routinePatched", routine: frame.routine });
-          break;
-        case "routine.deleted":
-          rawDispatch({ type: "routineDeleted", routineId: frame.routineId });
-          break;
-        case "routine.run":
-          rawDispatch({ type: "routineRunPatched", run: frame.run });
-          break;
-        case "webhook":
-          rawDispatch({ type: "webhookPatched", webhook: frame.webhook });
-          break;
-        case "webhook.attempt":
-          rawDispatch({ type: "webhookAttempted", attempt: frame.attempt });
-          break;
-        case "webhook.deleted":
-          rawDispatch({ type: "webhookDeleted", webhookId: frame.webhookId });
           break;
         case "runtime": {
           spokenReplyStream.onRuntimeEvent(frame.event, speechOwner(stateRef.current, frame.event.threadId, stateRef.current.config?.tts?.playbackRate));
@@ -3257,7 +3250,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           {
             const instances = partByKey.get("instances");
             if (instances) {
-              void loadPeripheral(instances, true).catch((error) =>
+              void loadPeripheral(instances).catch((error) =>
                 schedulePeripheralRetry(instances, error),
               );
             }
@@ -3288,6 +3281,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       clearTimeout(hydrationFallback);
       for (const refresh of peripheralRefresh.values()) {
         if (refresh.timer) clearTimeout(refresh.timer);
+        refresh.updates = null;
       }
       stopLive(); stopFrames();
     };
@@ -3296,9 +3290,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const instanceProbes = useRef(new Map<string, Promise<void>>());
   const refreshInstances = useCallback(async (options?: { reportErrors?: boolean; cached?: boolean }) => {
     const path = options?.cached ? "/api/instances" : "/api/instances?fresh=1", probes = instanceProbes.current;
-    const probe = probes.get(path) ?? api(path, { timeoutMs: 120_000 }).then(({ instances }) => {
+    const probe = probes.get(path) ?? api(path, { timeoutMs: 120_000 }).then(({ instances, claudeSignIn }) => {
       if (!Array.isArray(instances)) throw new Error(t("engineSetup.invalidStatus"));
-      rawDispatch({ type: "instances", instances });
+      rawDispatch({ type: "instances", instances, claudeSignIn: claudeSignInWay(claudeSignIn) });
     });
     probes.set(path, probe);
     await probe.catch((error) => { if (options?.reportErrors) throw error; })

@@ -655,6 +655,7 @@ describe("resolveRequestAuth", () => {
     const remote = resolve({ host: "bots.example.com", authorization: `Bearer ${token}` });
     expect(remote.status).toBe(401);
     expect(remote.error).toMatch(/expired or was revoked; pair this device again/);
+    expect(remote.errorKey).toBe("serverError.auth.sessionExpired");
     expect(resolve({ host: "127.0.0.1:8799", cookie: `${cookieName}=${token}` })).toMatchObject({ auth: null, status: 401 });
   });
 });
@@ -819,15 +820,15 @@ describe("loopback trust: owner on one person's machine, service on a shared wor
 
   it("ignores service trust while the desktop capability is in force", () => {
     expect(check("PUT", "/api/config", { trust: "service", desktopToken: "owner-token", headers: { "x-openmausbot-desktop-owner": "owner-token" } }).auth)
-      .toEqual({ kind: "loopback", scopes: ["admin", "client"], desktopMain: true });
+      .toEqual({ kind: "loopback", scopes: ["admin", "client"], desktopMain: true, desktopViewer: true });
   });
 
   it("marks the desktop app's own main process apart from its pages, a paired phone and any other program here", () => {
     const desktop = { desktopToken: "owner-token" };
     const main = check("PUT", "/api/cloud-send/kind", { ...desktop, headers: { "x-openmausbot-desktop-owner": "owner-token", "sec-fetch-mode": "cors" } }).auth;
-    expect(main).toEqual({ kind: "loopback", scopes: ["admin", "client"], desktopMain: true });
+    expect(main).toEqual({ kind: "loopback", scopes: ["admin", "client"], desktopMain: true, desktopViewer: true });
     const page = check("PUT", "/api/cloud-send/kind", { ...desktop, headers: { "x-openmausbot-desktop-owner": "owner-token", origin: "http://127.0.0.1:8799", "sec-fetch-site": "same-origin", "sec-fetch-dest": "empty" } }).auth;
-    expect(page).toEqual({ kind: "loopback", scopes: ["admin", "client"] });
+    expect(page).toEqual({ kind: "loopback", scopes: ["admin", "client"], desktopViewer: true });
     expect(check("GET", "/api/cloud-send", desktop).auth, "a program here without the capability").toEqual({ kind: "loopback", scopes: ["admin", "client"] });
     expect(check("PUT", "/api/cloud-send/kind", desktop).auth, "and it may not write").toBeNull();
     expect(check("GET", "/api/cloud-send", { headers: { "x-openmausbot-desktop-owner": "owner-token" } }).auth, "no desktop on this server").toEqual({ kind: "loopback", scopes: ["admin", "client"] });
@@ -928,6 +929,7 @@ describe("a browser on this machine is not the owner", () => {
         expect(refused.auth, `${method} ${path}`).toBeNull();
         expect(refused.status).toBe(401);
         expect(refused.error).toBe(BROWSER_SIGN_IN);
+        expect(refused.errorKey).toBe("serverError.auth.browserNotSignedIn");
       }
     }
     expect(check({ host: "127.0.0.1:8799" }).auth).toEqual({ kind: "loopback", scopes: ["admin", "client"] });
@@ -981,7 +983,7 @@ describe("a browser on this machine is not the owner", () => {
   });
 
   it("trusts local browsers only on a development server that asked for it", () => {
-    expect(check(page, "/api/bots", "GET", { localBrowsers: true }).auth).toEqual({ kind: "loopback", scopes: ["admin", "client"] });
+    expect(check(page, "/api/bots", "GET", { localBrowsers: true }).auth).toEqual({ kind: "loopback", scopes: ["admin", "client"], desktopViewer: true });
     // The desktop owner header is still required for desktop mutations.
     expect(check(page, "/api/bots/bot-1", "PATCH", { localBrowsers: true, desktopToken: "owner-token-123" }).status).toBe(403);
     const pick = (env: NodeJS.ProcessEnv, flags: { fromSource?: boolean; desktopManaged?: boolean; hostedWorkspace?: boolean } = {}) =>
