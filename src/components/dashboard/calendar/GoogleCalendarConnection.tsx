@@ -22,6 +22,7 @@ export function GoogleCalendarConnection() {
   const doNothing = () => undefined;
   const actions: AppTileActions = {
     connect: openApps,
+    chooseWhom: openApps,
     openUrl: openApps,
     toggleAlias: openApps,
     setAliasDraft: doNothing,
@@ -36,6 +37,7 @@ export function GoogleCalendarConnection() {
       <AppTileView
         card={card}
         serviceStatus={{ connected: false }}
+        whom={null}
         pendingUrl={undefined}
         aliasDraft={null}
         busy={false}

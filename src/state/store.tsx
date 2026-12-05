@@ -303,7 +303,7 @@ export interface Bot extends DefaultBotFields, Pick<WireBot, "uiInterfaceLayout"
   busy?: boolean;
   activity?: "working" | "waiting-on-you" | "idle" | "no-signal" | "dead" | "parked.computer";
   turnStartedAt?: number | null;
-  modelSelection: ModelSelection;
+  modelSelection: ModelSelection; imageModelSelection?: ModelSelection;
   computer?: "cloud" | "vm" | "local" | "browser" | "off";
   cloudBackend?: CloudBackend;
   autoStartVps?: boolean;

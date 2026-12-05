@@ -260,6 +260,7 @@ export function PluginPage({ botId, pluginId }: { botId: string; pluginId: strin
   const doNothing = () => undefined;
   const tileActions: AppTileActions = {
     connect: openApps,
+    chooseWhom: openApps,
     openUrl: openApps,
     toggleAlias: openApps,
     setAliasDraft: doNothing,
@@ -334,6 +335,7 @@ export function PluginPage({ botId, pluginId }: { botId: string; pluginId: strin
             <AppTileView
               card={card}
               serviceStatus={{ connected: false }}
+              whom={null}
               pendingUrl={undefined}
               aliasDraft={null}
               busy={false}

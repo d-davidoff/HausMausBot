@@ -52,6 +52,7 @@ export type BotUpdatePatch = Partial<
     | "mcpServers"
     | "uiInterfaceWebsiteUrl"
     | "modelSelection"
+    | "imageModelSelection"
   >
 > & {
   uiInterfaceLayout?: Bot["uiInterfaceLayout"] | null;
