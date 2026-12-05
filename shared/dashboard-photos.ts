@@ -14,6 +14,7 @@ export interface PhotoAlbum {
 export interface PhotoFrameStatus {
   available: boolean;
   connected: boolean;
+  reconnectRequired: boolean;
   canConfigure: boolean;
   albumId: string | null;
 }

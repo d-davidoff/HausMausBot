@@ -142,7 +142,7 @@ it("imports through OAuth and Picker, then serves only the saved album to its da
       return body;
     };
     const status = async () => (await fetch(`${frame}/configuration`)).json();
-    expect(await status()).toEqual({ available: true, connected: false, canConfigure: false, albumId: null });
+    expect(await status()).toEqual({ available: true, connected: false, reconnectRequired: false, canConfigure: false, albumId: null });
     expect((await operation("connect", {}, "viewer")).status).toBe(403);
     const link = z.object({ id: z.string(), url: z.string() });
     const auth = link.parse(await perform("connect"));
@@ -187,6 +187,71 @@ it("imports through OAuth and Picker, then serves only the saved album to its da
     expect(calls.filter((call) => /^DELETE|remove/i.test(call))).toEqual([]);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("marks reconnectRequired on invalid_grant and restores existing albums after reconnecting", async () => {
+  const root = mkdtempSync(join(tmpdir(), "omb-photo-frame-reconnect-"));
+  const path = join(root, "settings.json");
+  const config = { clientId: "fixture-client", clientSecret: "fixture-secret", redirectUri: `https://fixture.invalid${PHOTOS_CALLBACK_PATH}` };
+  let now = Date.now();
+  let revokedRefresh = true;
+  const existingAlbum = { id: "album-hausmaus", title: "HausMaus" };
+  const mockGoogle: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.host === "oauth2.googleapis.com" && url.pathname === "/token") {
+      const grant = new URLSearchParams(String(init?.body));
+      if (grant.get("grant_type") === "refresh_token") {
+        if (grant.get("refresh_token") === "expired-refresh" && revokedRefresh) {
+          return Response.json({ error: "invalid_grant" }, { status: 400 });
+        }
+        return Response.json({
+          access_token: "fresh-access", expires_in: 3600,
+          scope: ["photospicker.mediaitems.readonly", "photoslibrary.appendonly", "photoslibrary.readonly.appcreateddata"]
+            .map((scope) => `https://www.googleapis.com/auth/${scope}`).join(" "),
+        });
+      }
+      return Response.json({
+        access_token: "fresh-access", expires_in: 3600, refresh_token: "fresh-refresh",
+        scope: ["photospicker.mediaitems.readonly", "photoslibrary.appendonly", "photoslibrary.readonly.appcreateddata"]
+          .map((scope) => `https://www.googleapis.com/auth/${scope}`).join(" "),
+      });
+    }
+    if (url.pathname === "/v1/userinfo") return Response.json({ sub: "fixture-subject" });
+    if (url.host === "photoslibrary.googleapis.com" && url.pathname === "/v1/albums") {
+      return Response.json({ albums: [existingAlbum] });
+    }
+    throw new Error(`Unexpected isolated provider call: ${init?.method ?? "GET"} ${url.origin}${url.pathname}`);
+  };
+
+  try {
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(path, JSON.stringify({
+      version: 1,
+      dashboards: { family: { clientId: config.clientId, subject: "fixture-subject", refresh: "expired-refresh", albumId: existingAlbum.id } },
+    }) + "\n", { mode: 0o600 });
+
+    const service = createPhotoFrameService({ config, path, api: createGooglePhotosApi(mockGoogle), now: () => now });
+    expect(service.status("family", true)).toEqual({
+      available: true, connected: true, reconnectRequired: false, canConfigure: true, albumId: existingAlbum.id,
+    });
+
+    await expect(service.configure("family", "local-owner", { action: "albums" })).rejects.toThrow("Reconnect Google Photos to continue.");
+    expect(service.status("family", true)).toEqual({
+      available: true, connected: true, reconnectRequired: true, canConfigure: true, albumId: existingAlbum.id,
+    });
+
+    const auth = service.startAuth("family", "local-owner");
+    expect(service.callback(new URLSearchParams({ state: auth.id, code: "reconnected-code" }))).toBe(true);
+    expect(await service.finishAuth("family", "local-owner", auth.id)).toEqual({ connected: true });
+
+    expect(service.status("family", true)).toEqual({
+      available: true, connected: true, reconnectRequired: false, canConfigure: true, albumId: existingAlbum.id,
+    });
+    expect(await service.configure("family", "local-owner", { action: "albums" })).toEqual({ albums: [existingAlbum] });
+    revokedRefresh = false;
+  } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });

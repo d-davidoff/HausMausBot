@@ -68,7 +68,7 @@ describe("glass surface", () => {
     const blocks = skinBlocks();
     expect(blocks).toHaveLength(SKIN_IDS.length);
     for (const block of blocks) {
-      expect(block).not.toContain("glass");
+      expect(block).not.toContain(".glass-surface");
       for (const token of ["--color-menu", "--color-card", "--color-ink"]) expect(block).toContain(`${token}:`);
     }
   });

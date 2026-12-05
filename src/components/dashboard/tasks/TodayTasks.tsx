@@ -153,7 +153,7 @@ export function TodayTasks({ view = "presentation", onSetupChange }: Partial<Das
                   const isUnconfirmed = unconfirmedRows.has(key);
                   const isCompleted = item.status === "completed";
                   return (
-                    <li key={`${list.id}:${item.id}`} data-task-row={`${list.id}:${item.id}`}>
+                    <li key={`${list.id}:${item.id}`} data-task-row={`${list.id}:${item.id}`} className={item.isChallenge ? "challenge-callout rounded-lg" : undefined}>
                       <button
                         type="button"
                         aria-label={isCompleted ? t("dashboard.tasks.markIncomplete", { title: item.title }) : t("dashboard.tasks.complete", { title: item.title })}

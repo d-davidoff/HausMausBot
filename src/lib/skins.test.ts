@@ -101,11 +101,21 @@ describe("skins", () => {
     },
   );
 
-  it("adds Aurora last, dark, with its light field kept off the picker miniature", () => {
-    expect(SKIN_IDS.at(-1)).toBe("aurora");
+  it("keeps Aurora dark, with its light field kept off the picker miniature", () => {
     expect(SKINS.find((s) => s.id === "aurora")?.name).toBe("Aurora");
     expect(css).toMatch(/\[data-skin="aurora"\] \{[^}]*--code-color-scheme: dark;/);
     expect(css).toMatch(/@scope \(\[data-skin="aurora"\]:not\(\[data-skin-preview\]\)\) to \(\[data-skin\]\)\s*\{\s*main\.bg-app\s*\{/);
+  });
+
+  it("offers Glass after Aurora with a solid card fallback and a warmer challenge treatment", () => {
+    expect(SKIN_IDS.slice(12, 14)).toEqual(["aurora", "glass"]);
+    expect(SKINS.find((skin) => skin.id === "glass")?.name).toBe("Glass");
+    const glass = css.split('@scope ([data-skin="glass"]) to ([data-skin])')[1].split("@scope")[0];
+    expect(glass).toContain("@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))");
+    expect(glass).toContain("not (prefers-reduced-transparency: reduce)");
+    expect(glass).toContain("background-color: var(--pane-fill, var(--color-card))");
+    expect(glass).toContain("backdrop-filter: var(--pane-filter, none)");
+    expect(glass).toMatch(/\.challenge-callout[^{]*\{[^}]*var\(--warm-filter, none\)/);
   });
 
   it("describes each skin exactly once", () => {

@@ -153,6 +153,8 @@ it("keys rows by list/task pair, disables only the pending row, and marks only t
 
   const rowA = container.querySelector('[data-task-row="list-a:shared-id"]')!;
   const rowB = container.querySelector('[data-task-row="list-b:shared-id"]')!;
+  expect(rowA.classList.contains("challenge-callout")).toBe(false);
+  expect(rowB.classList.contains("challenge-callout")).toBe(true);
   const btnA = rowA.querySelector<HTMLButtonElement>("button")!;
   const btnB = rowB.querySelector<HTMLButtonElement>("button")!;
 

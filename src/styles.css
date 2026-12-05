@@ -1178,6 +1178,81 @@
   --identity-chrome: #B3BAC4;
 }
 
+[data-skin="glass"] {
+  --code-color-scheme: dark;
+  --color-app: #211b23;
+  --color-panel: #2c242c;
+  --color-frame: var(--color-panel);
+  --color-raised: #49383d;
+  --color-raised-hover: #554046;
+  --color-composer: #34323b;
+  --color-composer-ring: #ffffff52;
+  --color-card: #34323b;
+  --color-menu: #352c33;
+  --color-menu-hover: color-mix(in srgb, var(--color-raised) 70%, transparent);
+  --color-menu-active: var(--color-raised);
+  --color-inset: #271f27;
+  --color-control: #4a393f;
+  --color-hairline: #ffffff30;
+
+  --color-ink: #ffffff;
+  --color-ink-secondary: #f1e7e4;
+  --color-ink-tertiary: #d7c8c7;
+
+  --color-accent: #ffc593;
+  --color-accent-border: #ffdbb9;
+  --color-accent-text: #ffdbb9;
+  --color-focus: #ffd5ae;
+  --color-accent-ink: #351b0d;
+  --color-bubble-user: #633e2c;
+  --color-bubble-user-ink: #fff8ee;
+
+  --color-success: #85e8b1;
+  --color-danger: #ff999d;
+  --color-danger-ink: #36060f;
+  --color-success-ink: #052e16;
+  --color-warning: #ffc069;
+  --color-scrollbar: #967e80;
+  --color-maus-line: #ffffff;
+
+  --color-edge: #ffffff26;
+
+  --glass-landscape:
+    radial-gradient(ellipse 105% 95% at 8% 117%, var(--color-app) 34%, #4e3036 54%, #78402d 65%, #894a33 65.25%, transparent 65.6%),
+    radial-gradient(ellipse 115% 112% at 101% 108%, #372230 38%, #6d3835 61%, #864a40 69%, transparent 69.4%),
+    radial-gradient(ellipse at 78% 16%, #673c3d, transparent 63%),
+    linear-gradient(130deg, var(--color-app), #503845);
+  --glass-rim: inset 0 0 0 1px #ffffff52, inset 0 1px 1px #ffffff3d, 0 8px 24px #0000002e;
+  --glass-sheen: linear-gradient(145deg, #ffffff1f, transparent 58%);
+  --glass-tint-light: #cfced30f;
+  --glass-warm-sheen: linear-gradient(145deg, #ffedd63f, transparent 80%);
+  --glass-warm-rim: inset 0 0 0 1px #ffe7c794;
+
+  --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont,
+    "Segoe UI", system-ui, sans-serif;
+  --tracking-ui: 0.012em;
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 16px;
+  --radius-2xl: 18px;
+  --radius-3xl: 20px;
+  --radius-4xl: 24px;
+  --identity-green: #009957;
+  --identity-blue: #377FE6;
+  --identity-red: #D94B52;
+  --identity-orange: #E78531;
+  --identity-purple: #8a65cd;
+  --identity-cyan: #0EA5C6;
+  --identity-pink: #D84F8B;
+  --identity-yellow: #D8A729;
+  --identity-teal: #01A492;
+  --identity-coral: #E5634E;
+  --identity-silver: #A8ADB4;
+  --identity-chrome: #B3BAC4;
+}
+
 /* Every popover and menu in the menu tone, flat in Midnight and on a soft lift in Daylight. A popover's rim is its
    border, never a ring, so clearing box-shadow leaves the rim. */
 .popover-surface {
@@ -3545,12 +3620,62 @@ html[data-cloud-intent-morph] [data-tour="composer"] { view-transition-name: clo
   }
 }
 
+@scope ([data-skin="glass"]) to ([data-skin]) {
+  [data-settings-look] {
+    --switch-knob-on: var(--color-accent-ink);
+  }
+
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    @media (not (prefers-reduced-transparency: reduce)) and (forced-colors: none) {
+      :scope:not([data-software-rendering], [data-skin-preview]) {
+        --pane-fill: var(--glass-tint-light);
+        --photo-pane: color-mix(in srgb, var(--color-app) 10%, transparent);
+        --pane-filter: blur(2px) saturate(125%) brightness(72%);
+        --warm-fill: color-mix(in srgb, var(--color-bubble-user) 58%, transparent);
+        --warm-filter: blur(14px) saturate(125%) brightness(85%);
+      }
+    }
+  }
+
+  @media (forced-colors: none) {
+    [data-look="chat"], [data-dashboard-view="presentation"], :scope[data-skin-preview] {
+      background-image: var(--glass-landscape);
+    }
+    .dashboard-photo-surface:first-child {
+      padding-inline: 1rem;
+    }
+    .dashboard-photo-surface, .dashboard-photo-countdowns li {
+      border-color: transparent;
+    }
+    .settings-card, .bubble-finish, .bg-bubble-user:not(.user-bubble-colored),
+    .dashboard-photo-surface, .dashboard-photo-countdowns li,
+    .composer-shell, [data-look="composer"] > .bg-composer {
+      background-color: var(--pane-fill, var(--color-card));
+      background-image: var(--glass-sheen);
+      box-shadow: var(--glass-rim);
+      -webkit-backdrop-filter: var(--pane-filter, none);
+      backdrop-filter: var(--pane-filter, none);
+    }
+    .glass-surface, .challenge-callout, .composer-shell, [data-look="composer"] > .bg-composer {
+      background-color: var(--warm-fill, var(--color-card));
+      -webkit-backdrop-filter: var(--warm-filter, none);
+      backdrop-filter: var(--warm-filter, none);
+    }
+    .challenge-callout {
+      background-image: var(--glass-warm-sheen);
+      box-shadow: var(--glass-warm-rim);
+    }
+  }
+}
+
 @media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
   @scope ([data-skin="aurora"]:not([data-skin-preview])) to ([data-skin]) {
     main.bg-app :is(.bg-card, .bg-composer, .bg-bubble-user) {
       -webkit-backdrop-filter: blur(28px) saturate(150%);
       backdrop-filter: blur(28px) saturate(150%);
     }
+  }
+  @scope (:is([data-skin="aurora"], [data-skin="glass"]:not([data-software-rendering])):not([data-skin-preview])) to ([data-skin]) {
     main.bg-app .glass-bar[data-glass-fade]::before,
     main.bg-app [data-composer-backdrop] {
       background: color-mix(in srgb, var(--color-app) 35%, transparent);
@@ -3730,7 +3855,7 @@ button:disabled.bg-danger {
   outline-offset: -1.5px;
 }
 :root,
-:is([data-skin="midnight"], [data-skin="foundry"], [data-skin="graphite"], [data-skin="dusk"], [data-skin="halloween"], [data-skin="diwali"], [data-skin="aurora"]) {
+:is([data-skin="midnight"], [data-skin="foundry"], [data-skin="graphite"], [data-skin="dusk"], [data-skin="halloween"], [data-skin="diwali"], [data-skin="aurora"], [data-skin="glass"]) {
   --radius-menu: 12px;
   --menu-shadow: 0 14px 32px -10px rgb(0 0 0 / 0.7), 0 2px 8px rgb(0 0 0 / 0.35);
 }
@@ -4120,7 +4245,7 @@ button:disabled.bg-danger {
 
 [data-photo-frame]:has(img) + div .dashboard-photo-surface,
 [data-photo-frame]:has(img) + div .dashboard-photo-countdowns li {
-  background-color: var(--color-card);
+  background-color: var(--photo-pane, var(--color-card));
 }
 
 [data-photo-frame]:has(img) + div .dashboard-photo-surface:first-child {

@@ -15,6 +15,7 @@ async function request<T>(action: string, params: Record<string, unknown> = {}):
 export function PhotoSettings() {
   const [status, setStatus] = useState<PhotoFrameStatus>();
   const [albums, setAlbums] = useState<PhotoAlbum[]>([]);
+  const [albumsState, setAlbumsState] = useState<"idle" | "loading" | "loaded" | "error">("idle");
   const [album, setAlbum] = useState("");
   const [title, setTitle] = useState("HausMaus");
   const [step, setStep] = useState<1 | 2 | 3>(1);
@@ -31,20 +32,49 @@ export function PhotoSettings() {
   const albumTitle = albums.find((item) => item.id === album)?.title;
   const running = selection?.stage === "importing";
   const failed = selection?.photos.filter((photo) => photo.status === "failed").length ?? 0;
+  const reconnectRequired = Boolean(status?.connected && status.reconnectRequired);
+  const usableConnection = Boolean(status?.connected && !status.reconnectRequired);
+  const alertMessage = error || (reconnectRequired && !auth ? "Reconnect Google Photos to continue." : "");
 
   async function loadAlbums(saved?: string | null) {
-    const result = await request<{ albums: PhotoAlbum[] }>("albums");
-    setAlbums(result.albums);
-    if (saved && result.albums.some(({ id }) => id === saved)) setAlbum(saved);
+    setAlbumsState("loading");
+    try {
+      const result = await request<{ albums: PhotoAlbum[] }>("albums");
+      setAlbums(result.albums);
+      setAlbumsState("loaded");
+      if (saved && result.albums.some(({ id }) => id === saved)) setAlbum(saved);
+      return true;
+    } catch (value) {
+      setAlbums([]);
+      setAlbumsState("error");
+      showError(value);
+      return false;
+    }
   }
 
   async function load(continueSetup = false) {
     const next = await request<PhotoFrameStatus>("status");
     setStatus(next);
-    if (next.connected && next.canConfigure) await loadAlbums(next.albumId);
-    setStep(next.connected ? next.albumId ? 3 : 2 : 1);
+    if (!next.canConfigure || !next.available) {
+      setManaging(false);
+      return;
+    }
+    let effective = next;
+    if (next.connected && !next.reconnectRequired) {
+      const loaded = await loadAlbums(next.albumId);
+      if (!loaded) {
+        const refreshed = await request<PhotoFrameStatus>("status").catch(() => next);
+        effective = refreshed;
+        setStatus(refreshed);
+        if (refreshed.reconnectRequired) setAlbumsState("idle");
+      }
+    } else {
+      setAlbums([]);
+      setAlbumsState("idle");
+    }
+    const usable = effective.connected && !effective.reconnectRequired;
+    setStep(usable ? effective.albumId ? 3 : 2 : 1);
     setManaging(continueSetup);
-    if (!next.canConfigure || !next.available) return;
     let pending: { auth?: Link; picker?: Link; albumId?: string; selection?: PhotoImport };
     try {
       pending = await request<typeof pending>("resume");
@@ -59,7 +89,7 @@ export function PhotoSettings() {
       setStep(1);
       setAuth(pending.auth);
       setPolling(true);
-    } else if (pending.picker && pending.albumId) {
+    } else if (usable && pending.picker && pending.albumId) {
       setManaging(true);
       setStep(3);
       setAlbum(pending.albumId);
@@ -86,6 +116,15 @@ export function PhotoSettings() {
       await work();
     } catch (value) {
       showError(value);
+      if (status?.connected) {
+        const refreshed = await request<PhotoFrameStatus>("status").catch(() => undefined);
+        if (refreshed?.reconnectRequired) {
+          setStatus(refreshed);
+          setAlbums([]);
+          setAlbumsState("idle");
+          setStep(1);
+        }
+      }
     } finally {
       setBusy(false);
     }
@@ -216,10 +255,20 @@ export function PhotoSettings() {
     const preview = await request<{ photos: string[] }>("preview", { albumId: album });
     setPreviewCount(preview.photos.length);
   });
+  const reconnect = () => {
+    setManaging(true);
+    setStep(1);
+    void connect();
+  };
   const openSetup = (next: 2 | 3) => {
     setManaging(true);
+    if (!usableConnection) {
+      setStep(1);
+      return;
+    }
     setStep(next);
     if (next === 3 && album) void showAlbum();
+    else if (next === 2 && albumsState === "idle") void run(async () => { await loadAlbums(status?.albumId); });
   };
   const closeSetup = () => {
     cancel();
@@ -235,13 +284,19 @@ export function PhotoSettings() {
   const active = Boolean(status?.albumId);
 
   return <section aria-label="Photo Frame" className="space-y-3 p-1 text-sm">
-    {error && <p role="alert" className="text-danger">{error}</p>}
+    {alertMessage && <p role="alert" className="text-danger">{alertMessage}</p>}
     {notice && <p role="status" className="text-ink-secondary">{notice}</p>}
     {!status && <button type="button" className={button} disabled={busy} onClick={() => void run(load)}>{busy ? "Loading…" : "Try again"}</button>}
     {status && !status.available && <p className="text-ink-secondary">The photo frame uses a separate Google connection from Connected Apps. Ask your server admin to set up Google sign-in for the photo frame.</p>}
     {status?.available && !status.canConfigure && <p className="text-ink-secondary">A bot editor can configure the photo frame.</p>}
     {status?.available && status.canConfigure && !managing && <div className="space-y-3">
-      {active ? <>
+      {reconnectRequired ? <>
+        {active && <p role="status">Photo Frame · Reconnect needed</p>}
+        <p className="text-ink-secondary">
+          {active ? "Reconnect your Google account to resume your photo frame." : "Reconnect your Google account to view your existing albums or choose a new one."}
+        </p>
+        <button type="button" className={button} disabled={busy} onClick={reconnect}>Reconnect Google Photos</button>
+      </> : active ? <>
         <p role="status">Photo Frame · On</p>
         <p className="text-ink-secondary">Album: {albums.find((item) => item.id === status.albumId)?.title ?? "Selected album"}</p>
         <div className="flex flex-wrap gap-2">
@@ -250,23 +305,26 @@ export function PhotoSettings() {
         </div>
       </> : <>
         <p className="text-ink-secondary">Show your favorite Google Photos on this screen.</p>
-        <button type="button" className={button} onClick={() => { setManaging(true); setStep(status.connected ? 2 : 1); }}>Set up photo frame</button>
+        <button type="button" className={button} onClick={() => { setManaging(true); setStep(usableConnection ? 2 : 1); }}>Set up photo frame</button>
       </>}
     </div>}
     {status?.available && status.canConfigure && managing && <div className="space-y-4">
       <h3 className="font-semibold">Set up photo frame</h3>
       <ol aria-label="Setup progress" className="space-y-3">
         <li className="space-y-2">
-          <button type="button" className="cursor-pointer text-left font-medium disabled:cursor-not-allowed" aria-current={step === 1 ? "step" : undefined} disabled={busy || running || (!status.connected && step !== 1)} onClick={() => setStep(1)}>
-            1. Connect Google Photos {status.connected && !auth ? "· Connected" : ""}
+          <button type="button" className="cursor-pointer text-left font-medium disabled:cursor-not-allowed" aria-current={step === 1 ? "step" : undefined} disabled={busy || running || (!usableConnection && step !== 1)} onClick={() => setStep(1)}>
+            1. Connect Google Photos {usableConnection && !auth ? "· Connected" : reconnectRequired && !auth ? "· Reconnect required" : ""}
           </button>
           {step === 1 && <div className="space-y-2 pl-4">
-            {status.connected && !auth ? <>
+            {usableConnection && !auth ? <>
               <p role="status" className="text-ink-secondary">Google Photos connected.</p>
               <div className="flex flex-wrap gap-2">
                 <button type="button" className={button} disabled={busy} onClick={() => setStep(2)}>Continue</button>
                 <button type="button" className={button} disabled={busy} onClick={() => void connect()}>Change account</button>
               </div>
+            </> : reconnectRequired && !auth ? <>
+              <p className="text-ink-secondary">Your Google Photos connection expired. Reconnect the same account to keep using your existing albums.</p>
+              <button type="button" className={button} disabled={busy} onClick={() => void connect()}>Reconnect Google Photos</button>
             </> : <>
               <p className="text-ink-secondary">Choose the Google account that contains the photos you want to display.</p>
               {!auth && <button type="button" className={button} disabled={busy} onClick={() => void connect()}>Connect Google Photos</button>}
@@ -281,32 +339,39 @@ export function PhotoSettings() {
           </div>}
         </li>
         <li className="space-y-2">
-          <button type="button" className="cursor-pointer text-left font-medium disabled:cursor-not-allowed disabled:opacity-50" aria-current={step === 2 ? "step" : undefined} disabled={!status.connected || busy || running || Boolean(auth)} onClick={() => setStep(2)}>
+          <button type="button" className="cursor-pointer text-left font-medium disabled:cursor-not-allowed disabled:opacity-50" aria-current={step === 2 ? "step" : undefined} disabled={!usableConnection || busy || running || Boolean(auth)} onClick={() => setStep(2)}>
             2. Choose an album {album && step !== 2 ? `· ${albumTitle ?? "Selected"}` : ""}
           </button>
-          {step === 2 && status.connected && !auth && <div className="space-y-3 pl-4">
+          {step === 2 && usableConnection && !auth && <div className="space-y-3 pl-4">
             <p className="text-ink-secondary">Choose an album created by HausMaus or create a new one. Existing Google Photos albums can’t be selected here.</p>
-            {albums.length > 0 && <label className="flex flex-wrap items-center gap-2"><span>Photo frame album</span>
-              <select className={field} value={album} disabled={busy} onChange={(event) => changeAlbum(event.target.value)}>
-                <option value="">Choose an album</option>
-                {albums.map(({ id, title: name }) => <option key={id} value={id}>{name}{id === status.albumId ? " (in use)" : ""}</option>)}
-              </select>
-            </label>}
-            {(creating || albums.length === 0) ? <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); void create(); }}>
-              <label className="flex flex-wrap items-center gap-2"><span>New album name</span>
-                <input className={field} maxLength={120} value={title} onChange={(event) => setTitle(event.target.value)} />
-              </label>
-              <button type="button" className={button} disabled={busy || !title.trim()} onClick={() => void create()}>Create album</button>
-              {albums.length > 0 && <button type="button" className={button} onClick={() => setCreating(false)}>Cancel</button>}
-            </form> : <button type="button" className={button} disabled={busy} onClick={() => setCreating(true)}>Create new album</button>}
-            {album && <div><button type="button" className={button} disabled={busy} onClick={() => void showAlbum()}>Continue</button></div>}
+            {albumsState === "loading" && <p role="status" className="text-ink-secondary">Loading albums…</p>}
+            {albumsState === "error" && <div className="space-y-2">
+              <p className="text-ink-secondary">Couldn’t load your existing albums.</p>
+              <button type="button" className={button} disabled={busy} onClick={() => void run(async () => { await loadAlbums(status.albumId); })}>Try again</button>
+            </div>}
+            {albumsState !== "loading" && albumsState !== "error" && <>
+              {albums.length > 0 && <label className="flex flex-wrap items-center gap-2"><span>Photo frame album</span>
+                <select className={field} value={album} disabled={busy} onChange={(event) => changeAlbum(event.target.value)}>
+                  <option value="">Choose an album</option>
+                  {albums.map(({ id, title: name }) => <option key={id} value={id}>{name}{id === status.albumId ? " (in use)" : ""}</option>)}
+                </select>
+              </label>}
+              {(creating || (albumsState === "loaded" && albums.length === 0)) ? <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => { event.preventDefault(); void create(); }}>
+                <label className="flex flex-wrap items-center gap-2"><span>New album name</span>
+                  <input className={field} maxLength={120} value={title} onChange={(event) => setTitle(event.target.value)} />
+                </label>
+                <button type="button" className={button} disabled={busy || !title.trim()} onClick={() => void create()}>Create album</button>
+                {albums.length > 0 && <button type="button" className={button} onClick={() => setCreating(false)}>Cancel</button>}
+              </form> : albums.length > 0 && <button type="button" className={button} disabled={busy} onClick={() => setCreating(true)}>Create new album</button>}
+              {album && <div><button type="button" className={button} disabled={busy} onClick={() => void showAlbum()}>Continue</button></div>}
+            </>}
           </div>}
         </li>
         <li className="space-y-2">
-          <button type="button" className="cursor-pointer text-left font-medium disabled:cursor-not-allowed disabled:opacity-50" aria-current={step === 3 ? "step" : undefined} disabled={!album || !status.connected || busy || running || Boolean(auth)} onClick={() => void showAlbum()}>
+          <button type="button" className="cursor-pointer text-left font-medium disabled:cursor-not-allowed disabled:opacity-50" aria-current={step === 3 ? "step" : undefined} disabled={!album || !usableConnection || busy || running || Boolean(auth)} onClick={() => void showAlbum()}>
             3. Add photos and turn on the frame
           </button>
-          {step === 3 && album && status.connected && !auth && <div className="space-y-3 pl-4">
+          {step === 3 && album && usableConnection && !auth && <div className="space-y-3 pl-4">
             {!picker && <>
               <p className="text-ink-secondary">Choose photos in Google Photos, then return here to add copies to {albumTitle ?? "your album"}.</p>
               <button type="button" className={button} disabled={busy} onClick={() => void pick()}>Choose photos</button>

@@ -62,6 +62,7 @@ export function createPhotoFrameService(options: {
   const imports = new Map<string, ImportSession>();
   const previews = new Map<string, { subject: string; album: string; expiresAt: number }>();
   const tokens = new Map<string, { refresh: string; token: Promise<{ value: string; expiresAt: number }> }>();
+  const reconnectNeeded = new Map<string, string>();
   const manifests = new Map<string, { expiresAt: number; result: Promise<LibraryPhoto[]> }>();
   let runningImports = 0;
 
@@ -118,13 +119,27 @@ export function createPhotoFrameService(options: {
     }
   }
 
+  async function withAuth<T>(bot: string, conn: Connection, work: (accessToken: string) => Promise<T>): Promise<T> {
+    try {
+      const accessToken = await token(bot, conn);
+      const result = await work(accessToken);
+      if (reconnectNeeded.get(bot) === conn.refresh) reconnectNeeded.delete(bot);
+      return result;
+    } catch (error) {
+      if (error instanceof PhotoFrameError && error.code === "reconnect_required") {
+        if (tokens.get(bot)?.refresh === conn.refresh) tokens.delete(bot);
+        if (connected(bot)?.refresh === conn.refresh) reconnectNeeded.set(bot, conn.refresh);
+      }
+      throw error;
+    }
+  }
+
   async function listPhotos(bot: string, conn: Connection, album: string) {
-    const accessToken = await token(bot, conn);
     const key = JSON.stringify([bot, conn.subject, album]);
     let entry = manifests.get(key);
     if (!entry || entry.expiresAt <= now()) {
       if (manifests.size >= 128) manifests.delete(manifests.keys().next().value!);
-      entry = { expiresAt: now() + 20_000, result: google.photos(accessToken, album) };
+      entry = { expiresAt: now() + 20_000, result: withAuth(bot, conn, (accessToken) => google.photos(accessToken, album)) };
       manifests.set(key, entry);
     }
     try {
@@ -159,9 +174,10 @@ export function createPhotoFrameService(options: {
           if (now() >= session.expiresAt) throw new PhotoFrameError(409, "The Picker selection expired.");
           const conn = needConnection(bot);
           if (conn.subject !== session.account) break;
-          const accessToken = await token(bot, conn);
-          if (connected(bot)?.subject !== session.account) break;
-          item.status = await google.importPhoto(accessToken, photos.find((photo) => photo.id === item.id)!, album);
+          item.status = await withAuth(bot, conn, async (accessToken) => {
+            if (connected(bot)?.subject !== session.account) throw new PhotoFrameError(409, "The Google Photos account changed.");
+            return google.importPhoto(accessToken, photos.find((photo) => photo.id === item.id)!, album);
+          });
         } catch {
           item.status = "failed";
         }
@@ -176,7 +192,8 @@ export function createPhotoFrameService(options: {
   return {
     status(bot: string, canConfigure: boolean): PhotoFrameStatus {
       const conn = connected(bot);
-      return { available: Boolean(config), connected: Boolean(conn), canConfigure, albumId: conn?.albumId ?? null };
+      const reconnectRequired = Boolean(conn && reconnectNeeded.get(bot) === conn.refresh);
+      return { available: Boolean(config), connected: Boolean(conn), reconnectRequired, canConfigure, albumId: conn?.albumId ?? null };
     },
 
     startAuth(bot: string, actor: string) {
@@ -226,6 +243,7 @@ export function createPhotoFrameService(options: {
         const refresh = grant.refresh_token ?? (same ? current?.refresh : undefined);
         if (!refresh) throw new PhotoFrameError(409, "Google did not approve ongoing access. Connect again.");
         save(bot, { clientId: credentials.clientId, subject: identity.sub, refresh, albumId: same ? current.albumId : null });
+        reconnectNeeded.delete(bot);
         tokens.set(bot, { refresh, token: Promise.resolve({ value: grant.access_token, expiresAt: now() + Math.max(0, grant.expires_in - 30) * 1000 }) });
         return { connected: true };
       } finally {
@@ -313,56 +331,57 @@ export function createPhotoFrameService(options: {
         return { albumId: op.albumId, photos: photos.map((photo) => photo.id) };
       }
 
-      const accessToken = await token(bot, conn);
-      if (op.action === "albums") return { albums: await google.albums(accessToken) };
-      if (op.action === "create") return google.createAlbum(accessToken, op.title);
-      if (op.action === "save") {
-        const album = await google.album(accessToken, op.albumId!);
-        const current = needConnection(bot);
-        if (current.subject !== conn.subject) throw new PhotoFrameError(409, "The Google Photos account changed. Choose an album again.");
-        previews.delete(previewKey);
-        save(bot, { ...current, albumId: album.id });
-        return { albumId: album.id };
-      }
-      if (op.action === "pick") {
-        sweep();
-        if (imports.size >= 64) throw new PhotoFrameError(429, "Try opening Google Photos Picker again shortly.");
-        const album = await google.album(accessToken, op.albumId);
-        const session = await google.startPicker(accessToken);
-        const picker = new URL(session.pickerUri ?? "");
-        const expiresAt = Date.parse(session.expireTime ?? "");
-        if (picker.origin !== "https://photos.google.com" || picker.username || picker.password || !Number.isFinite(expiresAt) || expiresAt <= now()) {
-          throw new PhotoFrameError(502, "Google Photos did not provide a valid Picker session.");
+      return withAuth(bot, conn, async (accessToken) => {
+        if (op.action === "albums") return { albums: await google.albums(accessToken) };
+        if (op.action === "create") return google.createAlbum(accessToken, op.title);
+        if (op.action === "save") {
+          const album = await google.album(accessToken, op.albumId!);
+          const current = needConnection(bot);
+          if (current.subject !== conn.subject) throw new PhotoFrameError(409, "The Google Photos account changed. Choose an album again.");
+          previews.delete(previewKey);
+          save(bot, { ...current, albumId: album.id });
+          return { albumId: album.id };
         }
-        const id = newId();
-        const pollMs = pollingDelay(session.pollingConfig?.pollInterval);
-        imports.set(id, {
-          bot, actor, account: conn.subject, album: album.id, googleId: session.id, pickerUrl: picker.href, expiresAt,
-          nextPollAt: now() + pollMs, pollUntil: pollDeadline(session.pollingConfig?.timeoutIn, expiresAt, now()),
-          view: { id, stage: "picking", pollMs, photos: [] }, photos: [],
-        });
-        return { id, url: picker.href, pollMs };
-      }
+        if (op.action === "pick") {
+          sweep();
+          if (imports.size >= 64) throw new PhotoFrameError(429, "Try opening Google Photos Picker again shortly.");
+          const album = await google.album(accessToken, op.albumId);
+          const session = await google.startPicker(accessToken);
+          const picker = new URL(session.pickerUri ?? "");
+          const expiresAt = Date.parse(session.expireTime ?? "");
+          if (picker.origin !== "https://photos.google.com" || picker.username || picker.password || !Number.isFinite(expiresAt) || expiresAt <= now()) {
+            throw new PhotoFrameError(502, "Google Photos did not provide a valid Picker session.");
+          }
+          const id = newId();
+          const pollMs = pollingDelay(session.pollingConfig?.pollInterval);
+          imports.set(id, {
+            bot, actor, account: conn.subject, album: album.id, googleId: session.id, pickerUrl: picker.href, expiresAt,
+            nextPollAt: now() + pollMs, pollUntil: pollDeadline(session.pollingConfig?.timeoutIn, expiresAt, now()),
+            view: { id, stage: "picking", pollMs, photos: [] }, photos: [],
+          });
+          return { id, url: picker.href, pollMs };
+        }
 
-      const session = importSession(op.id, bot, actor);
-      if (session.view.stage !== "picking") return session.view;
-      if (now() >= session.pollUntil) throw new PhotoFrameError(409, "Photo picking timed out. Open Google Photos Picker again.");
-      if (session.nextPollAt > now()) return session.view;
-      session.nextPollAt = now() + (session.view.pollMs ?? 4000);
-      const status = await google.pickerStatus(accessToken, session.googleId);
-      if (!status.mediaItemsSet) {
-        session.view.pollMs = pollingDelay(status.pollingConfig?.pollInterval);
-        session.nextPollAt = now() + session.view.pollMs;
-        session.pollUntil = Math.min(session.pollUntil, pollDeadline(status.pollingConfig?.timeoutIn, session.expiresAt, now()));
+        const session = importSession(op.id, bot, actor);
+        if (session.view.stage !== "picking") return session.view;
+        if (now() >= session.pollUntil) throw new PhotoFrameError(409, "Photo picking timed out. Open Google Photos Picker again.");
+        if (session.nextPollAt > now()) return session.view;
+        session.nextPollAt = now() + (session.view.pollMs ?? 4000);
+        const status = await google.pickerStatus(accessToken, session.googleId);
+        if (!status.mediaItemsSet) {
+          session.view.pollMs = pollingDelay(status.pollingConfig?.pollInterval);
+          session.nextPollAt = now() + session.view.pollMs;
+          session.pollUntil = Math.min(session.pollUntil, pollDeadline(status.pollingConfig?.timeoutIn, session.expiresAt, now()));
+          return session.view;
+        }
+        const selected = await google.selection(accessToken, session.googleId);
+        session.photos = [...new Map(selected.filter(supportsPhotoImport).map((photo) => [photo.id, photo])).values()].slice(0, 20);
+        session.view = {
+          id: op.id, stage: "ready",
+          photos: session.photos.map(({ id, mediaFile }, index) => ({ id, name: mediaFile.filename?.slice(0, 200) || `Photo ${index + 1}`, status: "pending" })),
+        };
         return session.view;
-      }
-      const selected = await google.selection(accessToken, session.googleId);
-      session.photos = [...new Map(selected.filter(supportsPhotoImport).map((photo) => [photo.id, photo])).values()].slice(0, 20);
-      session.view = {
-        id: op.id, stage: "ready",
-        photos: session.photos.map(({ id, mediaFile }, index) => ({ id, name: mediaFile.filename?.slice(0, 200) || `Photo ${index + 1}`, status: "pending" })),
-      };
-      return session.view;
+      });
     },
 
     async snapshot(bot: string): Promise<PhotoFrameSnapshot> {
