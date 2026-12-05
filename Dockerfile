@@ -217,7 +217,6 @@ RUN export HOME=/tmp/omb-build-home \
  && if [ -n "$untrusted" ]; then echo "not root's, or writable by others:" >&2; echo "$untrusted" >&2; exit 1; fi \
  && rm -rf /tmp/omb-build-home
 ENV HOME=/data
-VOLUME ["/data"]
 EXPOSE 8080
 # Fly uses the checks in fly.toml; this one serves a plain `docker run`.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=5 \
@@ -272,7 +271,6 @@ RUN printf '#!/bin/sh\nexec node /app/dist-server/openmausbot.js "$@"\n' > /usr/
 ENV HOME=/data \
     OMB_CLI_PREFIX="docker compose exec omb openmausbot" \
     OMB_SERVER_IMAGE=1
-VOLUME ["/data"]
 USER maus
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD curl -sf http://127.0.0.1:8799/api/health | grep -q openmausbot || exit 1
