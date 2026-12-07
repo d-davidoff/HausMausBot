@@ -31,6 +31,13 @@ describe("MausAvatar body", () => {
     expect(render({})).toContain('data-object-body="hausmaus"');
   });
 
+  it("keeps hausmaus on the engine when wearing a finish", () => {
+    for (const material of ["matte", "metallic", "fluffy"] as const) {
+      expect(render({ bodyId: "cursor", material })).toContain('data-object-body="hausmaus"');
+      expect(renderBot({ mascotMaterial: material })).toContain('data-object-body="hausmaus"');
+    }
+  });
+
   it("falls back to hausmaus for an unknown body", () => {
     // SAFETY: "hexagram" is deliberately not a MascotBodyId, to exercise the runtime fallback for persisted or streamed
     // data.

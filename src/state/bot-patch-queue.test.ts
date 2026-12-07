@@ -161,6 +161,7 @@ describe("bot patch queue", () => {
         return bot({
           ...patch,
           uiInterfaceLayout: patch.uiInterfaceLayout ?? undefined,
+          imageModelSelection: patch.imageModelSelection ?? undefined,
           computer: patch.computer ?? undefined,
           connectorTools: patch.connectorTools ?? undefined,
           connectorScopes: patch.connectorScopes ?? undefined,

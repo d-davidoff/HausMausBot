@@ -1,7 +1,7 @@
 import { lookup as dnsLookup } from "node:dns";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 import type { Agent } from "undici";
-import { addressClass } from "../../electron/egress-addresses.mjs";
+import { addressClass } from "../browser/egress/policy.ts";
 
 const noneOwn = new BlockList();
 export const publicOnlyLookup = (resolve: LookupFunction = dnsLookup as LookupFunction): LookupFunction => (hostname, options, callback) => resolve(hostname, options, (error, address, family) => {

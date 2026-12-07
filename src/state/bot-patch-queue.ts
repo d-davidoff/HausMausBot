@@ -52,11 +52,11 @@ export type BotUpdatePatch = Partial<
     | "mcpServers"
     | "uiInterfaceWebsiteUrl"
     | "modelSelection"
-    | "imageModelSelection"
   >
 > & {
   uiInterfaceLayout?: Bot["uiInterfaceLayout"] | null;
   computer?: Bot["computer"] | null;
+  imageModelSelection?: Bot["imageModelSelection"] | null;
   connectorTools?: Bot["connectorTools"] | null;
   connectorScopes?: Bot["connectorScopes"] | null;
   phoneApps?: Bot["phoneApps"] | null;
@@ -75,11 +75,12 @@ export type BotUpdatePatch = Partial<
 
 export type BotStatePatch = Omit<
   BotUpdatePatch,
-  "computer" | "uiInterfaceLayout" | "connectorTools" | "connectorScopes" | "phoneApps" | "liveOverride" | "defaultBot" | "acknowledgeLocalAuto" | "applyToAllThreads" | "keepThreadModels" | "threadId" | "mainThreadChoice"
+  "computer" | "uiInterfaceLayout" | "imageModelSelection" | "connectorTools" | "connectorScopes" | "phoneApps" | "liveOverride" | "defaultBot" | "acknowledgeLocalAuto" | "applyToAllThreads" | "keepThreadModels" | "threadId" | "mainThreadChoice"
 > & {
   uiInterfaceLayout?: Bot["uiInterfaceLayout"];
   mainThreadId?: string;
   computer?: Bot["computer"];
+  imageModelSelection?: Bot["imageModelSelection"];
   connectorTools?: Bot["connectorTools"];
   connectorScopes?: Bot["connectorScopes"];
   phoneApps?: Bot["phoneApps"];
@@ -141,6 +142,7 @@ const stateOverlay = (patch: BotUpdatePatch): BotStatePatch => {
     mainThreadChoice,
     computer,
     uiInterfaceLayout,
+    imageModelSelection,
     connectorTools,
     connectorScopes,
     phoneApps,
@@ -153,6 +155,8 @@ const stateOverlay = (patch: BotUpdatePatch): BotStatePatch => {
   else if (uiInterfaceLayout !== undefined) normalized.uiInterfaceLayout = uiInterfaceLayout;
   if (computer === null) normalized.computer = undefined;
   else if (computer !== undefined) normalized.computer = computer;
+  if (imageModelSelection === null) normalized.imageModelSelection = undefined;
+  else if (imageModelSelection !== undefined) normalized.imageModelSelection = imageModelSelection;
   if (defaultBot === null) normalized.defaultBot = undefined;
   else if (defaultBot !== undefined) normalized.defaultBot = defaultBot;
   if (connectorTools === null) normalized.connectorTools = undefined;
