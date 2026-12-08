@@ -28,7 +28,13 @@ cloudflare/control-plane/worker-configuration.d.ts
 .pi/
 .doc/
 .vscode/
-.agents/
+.agents/*
+!.agents/hooks.json
+!.agents/skills/
+.agents/skills/*
+!.agents/skills/factory/
+/factory/jobs/
+/factory/local-issues/
 relay/rust/target/
 
 # Release signing material. The signing keys for the mobile stores belong to the

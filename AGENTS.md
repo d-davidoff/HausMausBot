@@ -27,3 +27,16 @@ name, a type, an extracted function, one shared helper. A rule ("never X",
 rule that guards correctness; fix the code.
 
 More specific `AGENTS.md` files override this note within their directories.
+
+## Software factory
+
+`/factory run` builds open GitHub issues labeled `factory` through
+intake → spec → build → gate → review → approve, one PR per issue. State lives
+in `factory/jobs/` (gitignored); `factory/bin/job` (Node.js, zero Python) is
+its only writer. Checks: `factory/checks.sh`. Dashboard:
+`factory/bin/dashboard` (then open `http://127.0.0.1:8000/dashboard.html`).
+
+Each job works in its own git worktree at `.worktrees/<job-id>` (gitignored).
+Fresh worktrees install dependencies via `pnpm install --frozen-lockfile`.
+Validation commands match `factory/checks.sh`: `pnpm lint`,
+`pnpm typecheck`, and `pnpm exec vitest run --changed origin/main --passWithNoTests`.

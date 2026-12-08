@@ -1,0 +1,70 @@
+#!/usr/bin/env node
+// Adapted from software-factory-claude-code-v2 (GPLv3) by ZazenCodes.
+// Maps intake risk and surfaces to the job's reviewer set and Antigravity model tiers.
+
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const FACTORY = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const CONFIG = JSON.parse(readFileSync(path.join(FACTORY, "config.json"), "utf8"));
+
+function die(msg) {
+  process.stderr.write(`route: ${msg}\n`);
+  process.exit(1);
+}
+
+function runJob(args) {
+  const jobBin = path.join(FACTORY, "bin", "job");
+  try {
+    return execFileSync(process.execPath, [jobBin, ...args], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (err) {
+    const stderr = (err.stderr || err.message || "").toString().trim();
+    die(stderr);
+  }
+}
+
+const argv = process.argv.slice(2);
+if (argv.length !== 1) {
+  die("usage: route <job-id>");
+}
+
+const jobId = argv[0];
+runJob(["sync", jobId]);
+
+const jobPath = path.join(FACTORY, "jobs", jobId, "job.json");
+const job = JSON.parse(readFileSync(jobPath, "utf8"));
+const intake = job.intake;
+if (!intake) {
+  die(`${jobId} has no intake.md`);
+}
+
+const risk = CONFIG.routing[intake.risk];
+if (!risk) {
+  die(
+    `risk ${JSON.stringify(intake.risk)} isn't in config.json routing (${Object.keys(CONFIG.routing).join(", ")})`,
+  );
+}
+
+const reviewers = { ...risk };
+for (const surface of intake.surfaces) {
+  const extra = CONFIG.surface_reviewers[surface];
+  if (!extra) {
+    die(
+      `surface ${JSON.stringify(surface)} isn't in config.json surface_reviewers (${Object.keys(CONFIG.surface_reviewers).join(", ")})`,
+    );
+  }
+  Object.assign(reviewers, extra);
+}
+
+const agents = { reviewers };
+runJob(["agents", jobId, JSON.stringify(agents)]);
+
+const summary = Object.entries(reviewers)
+  .map(([k, v]) => `${k} ${v}`)
+  .join(", ");
+process.stdout.write(`${jobId}: reviewers ${summary}\n`);

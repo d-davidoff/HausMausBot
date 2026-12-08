@@ -11,6 +11,8 @@
     ".pi/**",
     ".roo/**",
     ".windsurf/**",
+    ".worktrees/**",
+    "factory/jobs/**",
     "dist/**",
     "dist-electron/**",
     "dist-native/**",

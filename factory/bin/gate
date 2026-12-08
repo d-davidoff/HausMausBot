@@ -1,0 +1,219 @@
+#!/usr/bin/env node
+// Adapted from software-factory-claude-code-v2 (GPLv3) by ZazenCodes.
+// Deterministic gate: runs the main checkout's factory/checks.sh inside a job's worktree
+// and rejects edits to protected_paths. Also implements Antigravity's Stop hook contract.
+
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const FACTORY = path.join(REPO, "factory");
+const CONFIG = JSON.parse(readFileSync(path.join(FACTORY, "config.json"), "utf8"));
+const CHECKS = path.join(FACTORY, "checks.sh");
+const TAIL = 80;
+
+const USAGE = `Usage:
+  gate <job-id>            write round-N/checks.md; exit 0 on PASS, 1 on FAIL
+  gate <job-id> --merge    same, as round-N/merge-checks.md (job merge runs it)
+  gate --hook              Antigravity Stop hook for builder subagents`;
+
+function die(msg) {
+  process.stderr.write(`gate: ${msg}\n`);
+  process.exit(2);
+}
+
+function resolveBaseRef(job) {
+  const mode = job?.delivery || process.env.FACTORY_DELIVERY || CONFIG.delivery?.mode || "github-pr";
+  return mode === "local" ? CONFIG.base_branch : `origin/${CONFIG.base_branch}`;
+}
+
+function fnmatch(str, pattern) {
+  let re = "^";
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i];
+    if (ch === "*") {
+      re += ".*";
+    } else if (ch === "?") {
+      re += ".";
+    } else if (ch === "[") {
+      const end = pattern.indexOf("]", i + 1);
+      if (end === -1) {
+        re += "\\[";
+      } else {
+        let cls = pattern.slice(i + 1, end);
+        if (cls.startsWith("!")) {
+          cls = "^" + cls.slice(1);
+        }
+        re += `[${cls}]`;
+        i = end;
+      }
+    } else {
+      re += ch.replace(/[.+^${}()|\\]/g, "\\$&");
+    }
+  }
+  re += "$";
+  return new RegExp(re).test(str);
+}
+
+function git(worktree, ...args) {
+  const res = spawnSync("git", args, { cwd: worktree, encoding: "utf8" });
+  if (res.status !== 0) {
+    die(`\`git ${args.join(" ")}\` failed: ${(res.stderr || res.stdout || "").trim()}`);
+  }
+  return res.stdout;
+}
+
+function protectedChanges(worktree, baseRef) {
+  const diff = git(worktree, "diff", "--name-status", `${baseRef}...HEAD`);
+  const hits = [];
+  for (const line of diff.split(/\r?\n/)) {
+    if (!line) continue;
+    const [status, ...paths] = line.split("\t");
+    if (status.startsWith("A")) continue;
+    const oldPath = paths[0];
+    if (CONFIG.protected_paths.some((pattern) => fnmatch(oldPath, pattern))) {
+      hits.push(`${status[0]} ${oldPath}`);
+    }
+  }
+  return hits;
+}
+
+function runChecks(worktree, baseRef) {
+  const start = Date.now();
+  const res = spawnSync("bash", [CHECKS], {
+    cwd: worktree,
+    encoding: "utf8",
+    env: { ...process.env, FACTORY_BASE_REF: baseRef },
+  });
+  const seconds = Math.floor((Date.now() - start) / 1000);
+  const code = res.status ?? 1;
+  const log = `${res.stdout || ""}${res.stderr || ""}`;
+  return { code, log, seconds };
+}
+
+function gate(jobId, merge) {
+  const job = JSON.parse(readFileSync(path.join(FACTORY, "jobs", jobId, "job.json"), "utf8"));
+  const worktree = job.worktree;
+  if (job.round < 1) {
+    die(`${jobId} hasn't started a build round`);
+  }
+  const baseRef = resolveBaseRef(job);
+  const roundDir = path.join(FACTORY, "jobs", jobId, `round-${job.round}`);
+  const commit = git(worktree, "rev-parse", "HEAD").trim();
+  const protectedHits = protectedChanges(worktree, baseRef);
+  const { code, log, seconds } = runChecks(worktree, baseRef);
+  const verdict = code === 0 && protectedHits.length === 0 ? "PASS" : "FAIL";
+  const name = merge ? "merge-checks" : "checks";
+
+  writeFileSync(path.join(roundDir, `${name}.log`), log);
+  const lines = log.trimEnd().split(/\r?\n/);
+  const tail = lines.slice(-TAIL).join("\n");
+  const summary = [
+    `checks.sh ${code === 0 ? "passed" : `failed with exit ${code}`} in ${seconds}s`,
+    `Protected paths: ${protectedHits.length > 0 ? `changed: ${protectedHits.join(", ")}` : "none changed"}`,
+    `Commit ${commit.slice(0, 7)}${merge ? `, synced with the latest ${CONFIG.base_branch} before merging` : ""}`,
+  ];
+
+  const report = [
+    `GATE: ${verdict}`,
+    `COMMIT: ${commit}`,
+    "",
+    "## Summary",
+    ...summary.map((s) => `- ${s}`),
+    "",
+    "## Protected paths",
+    protectedHits.length > 0 ? protectedHits.map((p) => `- ${p}`).join("\n") : "None changed.",
+    "",
+    "## checks.sh",
+    `Exit ${code} in ${seconds}s. Last ${TAIL} lines of ${name}.log:`,
+    "",
+    "```",
+    tail,
+    "```",
+    "",
+  ].join("\n");
+
+  writeFileSync(path.join(roundDir, `${name}.md`), report);
+  const protectedNote =
+    protectedHits.length > 0 ? `, protected paths changed: ${protectedHits.join(", ")}` : "";
+  process.stdout.write(
+    `GATE: ${verdict} (${jobId} round ${job.round}, checks.sh exit ${code} in ${seconds}s${protectedNote})\n`,
+  );
+  process.exit(verdict === "PASS" ? 0 : 1);
+}
+
+// Antigravity Stop hook contract: camelCase JSON on stdin, JSON decision on stdout.
+function hook() {
+  let event;
+  try {
+    event = JSON.parse(readFileSync(0, "utf8") || "{}");
+  } catch {
+    process.stdout.write("{}\n");
+    return;
+  }
+
+  // Only nudge once per stop and only on normal completion; the deterministic gate decides.
+  if ((event.executionNum ?? 1) > 1 || event.terminationReason !== "NO_TOOL_CALL") {
+    process.stdout.write("{}\n");
+    return;
+  }
+
+  const transcriptPath = event.transcriptPath;
+  if (!transcriptPath || !existsSync(transcriptPath)) {
+    process.stdout.write("{}\n");
+    return;
+  }
+
+  const firstChunk = readFileSync(transcriptPath, "utf8").split(/\r?\n/).slice(0, 10).join("\n");
+  if (!firstChunk.includes("build.md") || !firstChunk.includes("Job: ")) {
+    process.stdout.write("{}\n");
+    return;
+  }
+
+  const match = firstChunk.match(/Job:\s+([a-zA-Z0-9_-]+)\./);
+  if (!match) {
+    process.stdout.write("{}\n");
+    return;
+  }
+
+  const jobFile = path.join(FACTORY, "jobs", match[1], "job.json");
+  if (!existsSync(jobFile)) {
+    process.stdout.write("{}\n");
+    return;
+  }
+
+  const job = JSON.parse(readFileSync(jobFile, "utf8"));
+  if (!job.worktree || !existsSync(job.worktree)) {
+    process.stdout.write("{}\n");
+    return;
+  }
+
+  const { code, log } = runChecks(job.worktree, resolveBaseRef(job));
+  if (code !== 0) {
+    const tail = log.trimEnd().split(/\r?\n/).slice(-40).join("\n");
+    process.stdout.write(
+      JSON.stringify({
+        decision: "continue",
+        reason:
+          `factory/checks.sh failed in your worktree (exit ${code}). ` +
+          `The gate will reject this build. Fix it, or write STATUS: BLOCKED in build.md if you can't.\n\n${tail}`,
+      }) + "\n",
+    );
+    return;
+  }
+
+  process.stdout.write("{}\n");
+}
+
+const argv = process.argv.slice(2);
+if (argv.length === 1 && argv[0] === "--hook") {
+  hook();
+} else if (argv.length === 1 && !argv[0].startsWith("-")) {
+  gate(argv[0], false);
+} else if (argv.length === 2 && argv[1] === "--merge") {
+  gate(argv[0], true);
+} else {
+  die(USAGE);
+}
