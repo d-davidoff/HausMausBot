@@ -13,6 +13,7 @@ export const BOT_SETTINGS_SECTION_IDS: readonly BotSettingsSection[] = [
   "ui-interface",
   "routines",
   "access",
+  "vault",
   "model",
   "permissions",
   "voice",

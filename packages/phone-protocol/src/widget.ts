@@ -9,6 +9,13 @@ import { buttonStyle } from "./widget-button-style.ts";
 
 export const WIDGET_VERSION = 1;
 
+export interface WidgetMessageFields {
+  /** A widget row's UI tree. `text` is its readable fallback for clients that do not know the kind. */
+  widget?: WidgetPayload;
+  /** A widget built from server records. Bots receive it as labelled data and cannot edit it. */
+  serverCard?: true;
+}
+
 /** Past any of these, model input is refused with the path of the problem. */
 export const WIDGET_LIMITS = {
   bytes: 32_000,
