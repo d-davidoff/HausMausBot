@@ -152,6 +152,12 @@ somewhere else. Fix that, then run `npx openmausbot account status` to check aga
 
 ### Docker on your computer or home network
 
+**Keep your data:** mount persistent storage at `/data`. The Compose setup
+below creates a named volume for it. If you run the image directly, pass
+`-v hausmaus-data:/data` to `docker run` and reuse that volume when replacing
+the container. Without a mount, chats, settings, and engine sign-ins can be
+lost when the container is removed. See [container platform storage](#running-on-a-container-platform-railway-render-kubernetes-cloud-run).
+
 From a checkout of the repository:
 
 ```sh
@@ -677,8 +683,13 @@ hold. The server image (`ghcr.io/milind-soni/openmausbot`) is built for that:
   nothing to set. `/tmp` is slower, and where it is itself in memory (Cloud
   Run) it counts against the container's memory limit; a 512 MB `/dev/shm`,
   where your platform lets you set one, avoids both.
-- **Mount a volume at `/data`.** Engine sign-ins and all of OpenMausBot's
-  state live there.
+- **Mount persistent storage at `/data`.** Engine sign-ins and OpenMausBot's
+  state live there. On Railway, attach a Railway volume to the service with
+  `/data` as its mount path. On another host, attach its persistent volume or
+  disk at the same path. For a direct Docker run, use
+  `docker run -d --name openmausbot -v hausmaus-data:/data ghcr.io/milind-soni/openmausbot:latest`
+  and reuse `hausmaus-data` when replacing the container. A container without
+  a persistent mount can lose its data when it is replaced or removed.
 - **Give the platform a way in.** The server listens on `127.0.0.1` inside
   the container, which a proxy outside the container cannot reach. Any one
   of these works:
