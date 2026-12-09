@@ -33,8 +33,7 @@ cloudflare/control-plane/worker-configuration.d.ts
 !.agents/skills/
 .agents/skills/*
 !.agents/skills/factory/
-/factory/jobs/
-/factory/local-issues/
+/factory/
 relay/rust/target/
 
 # Release signing material. The signing keys for the mobile stores belong to the
