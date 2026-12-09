@@ -1,7 +1,8 @@
 import { t } from "./i18n";
+import { resolveExperience, type ExperienceId } from "../../shared/experience";
 
 export interface FeatureFlagConfig {
-  features?: { skillAuthoring?: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; browser?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; claudeUserSkills?: boolean; continueAfterLimit?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; savedSteps?: boolean; savedStepsHere?: boolean; usbPhoneTakeover?: boolean; skillBurger?: boolean; threadTabs?: boolean; roomFeed?: boolean; roomFeedSince?: number; suggestedReplies?: boolean; promotions?: boolean; allPlaces?: boolean; moveBetweenPlaces?: boolean };
+  features?: { experience?: ExperienceId; skillAuthoring?: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; browser?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; claudeUserSkills?: boolean; continueAfterLimit?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; savedSteps?: boolean; savedStepsHere?: boolean; usbPhoneTakeover?: boolean; skillBurger?: boolean; threadTabs?: boolean; roomFeed?: boolean; roomFeedSince?: number; suggestedReplies?: boolean; promotions?: boolean; allPlaces?: boolean; moveBetweenPlaces?: boolean };
   browserEngine?: { kind: "engine" | "unavailable"; reason?: string; installable?: boolean; installing?: boolean; installError?: string };
 }
 
@@ -131,4 +132,12 @@ export function threadTabsEnabled(config: FeatureFlagConfig | null | undefined):
  * that never opted in, keeps every room's single transcript until it updates. */
 export function roomFeedEnabled(config: FeatureFlagConfig | null | undefined): boolean {
   return config?.features?.roomFeed === true || typeof config?.features?.roomFeedSince === "number";
+}
+
+export function activeExperience(config: FeatureFlagConfig | null | undefined): ExperienceId {
+  return resolveExperience(config?.features?.experience);
+}
+
+export function schoolExperienceEnabled(config: FeatureFlagConfig | null | undefined): boolean {
+  return activeExperience(config) === "school";
 }

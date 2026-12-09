@@ -697,6 +697,77 @@ describe("pressing", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(posted(1).body.widgetAction.ref).toBe(widgetActions(parsed.value).find((entry) => entry.label === "More")!.ref);
   });
+
+  it("keeps manual school choices available while suggestions are loading", async () => {
+    const parsed = parseWidgetInput({
+      type: "Card", title: "School setup", children: [{
+        type: "Form", onSubmitAction: { type: "school_suggest_context" }, children: [
+          { type: "Button", label: "Suggest subjects", submit: true },
+          { type: "Button", label: "Continue without suggestions", onClickAction: { type: "school_suggest_context", payload: { manual: true } } },
+        ],
+      }],
+    });
+    if (!parsed.ok) throw new Error(parsed.error);
+    let resolveSuggestions!: (result: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise(resolve => { resolveSuggestions = resolve; }));
+    const replacement = parseWidgetInput({ type: "Card", title: "Choose subject tutors" });
+    if (!replacement.ok) throw new Error(replacement.error);
+    fetchMock.mockImplementationOnce(async () => reply(202, {
+      ok: true, message: { ...row(replacement.value, { rev: 1 }), serverCard: true },
+    }));
+    mount({ ...row(parsed.value), serverCard: true });
+    await press(button("Suggest subjects")!);
+    expect(host.textContent).toContain(t("server.school.loadingSuggestions"));
+    expect(button("Continue without suggestions")?.disabled).toBe(false);
+    await press(button("Continue without suggestions")!);
+    await act(async () => { resolveSuggestions(reply(409, { error: "That review is stale" })); });
+    expect(host.textContent).toContain("Choose subject tutors");
+    expect(host.textContent).not.toContain("That review is stale");
+  });
+
+  it("applies server-returned update_widget transitions without flashing AskSettledLine and restores focus", async () => {
+    const step1 = parseWidgetInput({
+      type: "Card",
+      title: "School setup",
+      children: [
+        {
+          type: "Form",
+          onSubmitAction: { type: "school_review", payload: { mode: "setup" } },
+          children: [
+            { type: "Select", name: "country", required: true, allowOther: false, defaultValue: "DE", options: [{ value: "DE", label: "Germany" }] },
+            { type: "Button", label: "Review", submit: true, onClickAction: { type: "school_review", payload: { mode: "setup" } } },
+          ],
+        },
+      ],
+    });
+    const step2 = parseWidgetInput({
+      type: "Card",
+      title: "Review school setup",
+      children: [
+        { type: "Button", label: "Create school setup", onClickAction: { type: "school_apply", payload: { mode: "setup", draft: { country: "DE", schoolType: "gymnasium", subjects: [] } } } },
+        { type: "Button", label: "Back to edit", onClickAction: { type: "school_back", payload: { mode: "setup", draft: { country: "DE", schoolType: "gymnasium", subjects: [] } } } },
+      ],
+    });
+    if (!step1.ok || !step2.ok) throw new Error("expected valid sample");
+
+    const updatedMessage: Message = {
+      id: "w1",
+      role: "bot",
+      kind: "widget",
+      serverCard: true,
+      at: 2,
+      text: "Review school setup",
+      widget: { v: 1, rev: 1, root: step2.value },
+    };
+    fetchMock.mockImplementationOnce(async () => reply(202, { ok: true, threadId: "t1", handled: true, message: updatedMessage }));
+    mount({ id: "w1", role: "bot", kind: "widget", serverCard: true, at: 1, text: "School setup", widget: { v: 1, rev: 0, root: step1.value } });
+
+    await press(button("Review")!);
+    expect(find('[data-ask-card="settled"]')).toBeNull();
+    expect(find('[data-widget="w1"]')!.getAttribute("data-widget-state")).toBe("live");
+    expect(host.textContent).toContain("Review school setup");
+    expect(document.activeElement).toBe(find('[data-widget="w1"]'));
+  });
 });
 
 describe("the widget renderer's sources", () => {

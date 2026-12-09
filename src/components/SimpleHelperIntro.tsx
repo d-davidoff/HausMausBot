@@ -2,9 +2,13 @@ import { useEffect, useRef, useState } from "react";
 
 import { cn } from "@/lib/cn";
 import { introChips, introStaged, stageIntro, useWelcomingBot } from "@/lib/default-bot";
+import { schoolExperienceEnabled } from "@/lib/feature-flags";
 import { offersNotificationChip, useNotificationStatus } from "@/lib/notification-status";
 import { activeLocale, t } from "@/lib/i18n";
+import { aiReadyForChat, useSchoolOnboarding } from "@/lib/school-onboarding-state";
 import { detectSetupWithin, localSetupImport, setupImportApi } from "@/lib/setup-import";
+import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
+import { isSchoolOnboardingRoot } from "../../shared/school-onboarding";
 import { api, type Bot, type InstanceInfo, type Message } from "@/state/store";
 import { sameFields, useStoreSelector } from "@/state/store-select";
 import { useTeamPeople, type TeamPeople } from "@/state/team-people";
@@ -162,6 +166,12 @@ export function SimpleHelperIntro({ botId, threadId, message, answered, followup
   const facts = said && connects !== undefined ? { connects, ...said } : said;
   const { shown, staged } = useArrival((first || due) && !seen.current, ai !== "none", facts !== null);
   const notifications = useNotificationStatus().status;
+  const isAdmin = useOwnerOrAdmin() === true;
+  const schoolEnabled = schoolExperienceEnabled(state.config);
+  const schoolData = useSchoolOnboarding(schoolEnabled && isAdmin, isAdmin, `${threadId}:${state.instances.length}:${state.bots.length}`);
+  const openSchoolWidget = Boolean(
+    bot?.messages?.some((m) => m.kind === "widget" && !m.widget?.settled && isSchoolOnboardingRoot(m.widget?.root)),
+  );
   if (hidden) return null;
 
   const bubbles = [...lines.slice(0, Math.min(shown, 3)), ...(shown >= 5 && facts ? [followupLine(facts)] : [])];
@@ -171,6 +181,15 @@ export function SimpleHelperIntro({ botId, threadId, message, answered, followup
     onCloud: state.config?.cloudHome === true,
     team: Boolean(state.config?.team),
     remote: typeof window !== "undefined" && window.ogb?.remoteClient?.active === true,
+    school: Boolean(
+      schoolEnabled
+        && isAdmin
+        && ai === "own"
+        && aiReadyForChat(state.instances)
+        && schoolData?.canManage !== false && schoolData?.state.status === "not_started"
+        && schoolData.aiReady
+        && !openSchoolWidget,
+    ),
     appsConnected: Boolean(look.apps?.length),
     phonePaired: look.phonePaired,
     importFound: look.importFound,
@@ -197,7 +216,7 @@ export function SimpleHelperIntro({ botId, threadId, message, answered, followup
           <span className="text-[14px] leading-5 text-ink-tertiary">{t("helperIntro.typing")}</span>
         </div>
       )}
-      <IntroChips chips={chips} />
+      <IntroChips chips={chips} threadId={threadId} />
     </div>
   );
 }

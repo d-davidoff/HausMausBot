@@ -47,7 +47,7 @@ function AdvancedHelperIntro({ botId, threadId, message, answered }: IntroProps)
         {team && <p className="mt-1">{t("helperIntro.team", { team })}</p>}
         {!answered && <p className="mt-1 text-ink-secondary">{t("helperIntro.try")}</p>}
       </div>
-      {!answered && <HelperSetup />}
+      {!answered && <HelperSetup threadId={threadId} />}
       {!answered && (
         <div role="group" aria-label={t("helperIntro.asks")} className="flex max-w-full flex-wrap items-center gap-1.5">
           {HELPER_ASK_KEYS.map((key) => (

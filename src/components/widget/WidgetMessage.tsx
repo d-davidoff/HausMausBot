@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { CircleAlert, X } from "lucide-react";
 import type { Message } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
-import { useStoreActions } from "@/state/store-select";
+import { useStoreActions, useStoreSelector } from "@/state/store-select";
 import { usePageOpener } from "@/lib/page-open";
 import { phonePairingSettingsAction } from "@/lib/phone-pairing";
 import { useShowThreads } from "@/lib/thread-preferences";
@@ -11,6 +11,8 @@ import { openThread } from "@/state/thread-navigation";
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
 import { localizedCard } from "@/lib/widget-text";
+import { schoolExperienceEnabled } from "@/lib/feature-flags";
+import { isSchoolOnboardingRoot, isSchoolManualAction } from "../../../shared/school-onboarding";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import {
   PHONE_PAIRING_ACTION, widgetActions, widgetFields, widgetInitialValues, widgetScope, widgetString, type WidgetField, type WidgetNode, type WidgetOther, type WidgetPayload,
@@ -41,20 +43,63 @@ function isEmpty(field: WidgetField, values: WidgetValues, other: WidgetOther): 
 
 /** `viewOnly`: shown in a room, where a press would speak for everyone; links and thread jumps still open. */
 export function WidgetMessage({ botId, threadId, message, viewOnly }: { botId: string; threadId?: string; message: Message; viewOnly?: boolean }) {
+  const store = useStoreRef();
   const simple = !useAdvancedMode();
-  const serverCard = (message as { serverCard?: true }).serverCard === true;
+  const schoolEnabled = useStoreSelector((state) => schoolExperienceEnabled(state.config));
+  const [patched, setPatched] = useState<Message>();
+  const focusAfterStep = useRef(false);
+  const patchedRev = patched?.widget?.rev ?? 0;
+  const propRev = message.widget?.rev ?? 0;
+  const active = patched && patched.id === message.id
+    && (patchedRev > propRev || (patchedRev === propRev && patched.widget?.settled !== undefined && message.widget?.settled === undefined))
+    ? patched
+    : message;
+  const serverCard = (active as { serverCard?: true }).serverCard === true;
   const locale = activeLocale();
-  const payload = useMemo(() => (message.widget?.root ? localizedCard(message.widget, serverCard, locale) : message.widget), [message.widget, serverCard, locale]);
+  const payload = useMemo(() => (active.widget?.root ? localizedCard(active.widget, serverCard, locale) : active.widget), [active.widget, serverCard, locale]);
+  if (!schoolEnabled && serverCard && isSchoolOnboardingRoot(payload?.root)) return null;
   if (!payload?.root || typeof payload.root !== "object" || typeof payload.root.type !== "string") {
-    return message.text
-      ? <div data-chat-bubble={simple ? "simple" : ""} className={plainBotBubble(simple)}>{message.text}</div>
+    return active.text
+      ? <div data-chat-bubble={simple ? "simple" : ""} className={plainBotBubble(simple)}>{active.text}</div>
       : null;
   }
+  const applyPatch = (next: Message) => {
+    if (!next.widget?.settled) focusAfterStep.current = true;
+    setPatched(next);
+    if (threadId && typeof store.dispatch === "function") store.dispatch({ type: "messagePatched", threadId, message: next });
+  };
   // Replacing a widget renumbers node ids, so a new revision remounts the card.
-  return <WidgetCard key={payload.rev ?? 0} botId={botId} threadId={threadId} messageId={message.id} payload={payload} viewOnly={viewOnly === true} />;
+  return (
+    <WidgetCard
+      key={payload.rev ?? 0}
+      botId={botId}
+      threadId={threadId}
+      messageId={active.id}
+      payload={payload}
+      viewOnly={viewOnly === true}
+      onPatched={applyPatch}
+      focusOnMountRef={focusAfterStep}
+    />
+  );
 }
 
-function WidgetCard({ botId, threadId, messageId, payload, viewOnly }: { botId: string; threadId?: string; messageId: string; payload: WidgetPayload; viewOnly: boolean }) {
+function WidgetCard({
+  botId,
+  threadId,
+  messageId,
+  payload,
+  viewOnly,
+  onPatched,
+  focusOnMountRef,
+}: {
+  botId: string;
+  threadId?: string;
+  messageId: string;
+  payload: WidgetPayload;
+  viewOnly: boolean;
+  onPatched?: (message: Message) => void;
+  focusOnMountRef?: { current: boolean };
+}) {
   const root = payload.root;
   const store = useStoreRef();
   const { flushBotPatches } = useStoreActions();
@@ -97,15 +142,20 @@ function WidgetCard({ botId, threadId, messageId, payload, viewOnly }: { botId: 
   const answering = useRef(false);
   /** Set as the send starts, not on the next render: two presses in one tick are one press. */
   const sendingNow = useRef(false);
+  const sendSequence = useRef(0);
   const mounted = useRef(true);
   const sentTimer = useRef<number>(undefined);
   useEffect(() => {
     mounted.current = true;
+    if (focusOnMountRef?.current) {
+      focusOnMountRef.current = false;
+      frame.current?.focus();
+    }
     return () => {
       mounted.current = false;
       window.clearTimeout(sentTimer.current);
     };
-  }, []);
+  }, [focusOnMountRef]);
   useEffect(() => {
     if (!isSettled) return;
     setPending(undefined);
@@ -120,9 +170,12 @@ function WidgetCard({ botId, threadId, messageId, payload, viewOnly }: { botId: 
   const values = useMemo(() => ({ ...widgetInitialValues(root), ...edits, ...settled?.values }), [root, edits, settled]);
   const other = settled ? settled.other ?? {} : otherEdits;
 
+  const pendingAction = pending ? actions.get(pending)?.action : undefined;
+  const suggestingSchool = (pendingAction?.type === "school_suggest_context" && !isSchoolManualAction(pendingAction)) || pendingAction?.type === "school_retry_suggestions";
+  const allowManual = suggestingSchool && !isSettled && !viewOnly;
   const press = (ref: string) => {
     const entry = actions.get(ref);
-    if (!entry || sendingNow.current || pending !== undefined) return;
+    if (!entry || ((sendingNow.current || pending !== undefined) && !(allowManual && isSchoolManualAction(entry.action)))) return;
     if (entry.client) {
       if (entry.action.type === PHONE_PAIRING_ACTION) store.dispatch(phonePairingSettingsAction());
       const url = widgetActionUrl(entry);
@@ -151,6 +204,7 @@ function WidgetCard({ botId, threadId, messageId, payload, viewOnly }: { botId: 
     const key = `${ref}\n${JSON.stringify(sending ?? null)}\n${JSON.stringify(sendingOther ?? null)}`;
     const sendId = retry.current?.key === key ? retry.current.sendId : newWidgetSendId();
     retry.current = { key, sendId };
+    const sequence = ++sendSequence.current;
     sendingNow.current = true;
     answering.current = entry.tone !== undefined;
     setRowSpoke(false);
@@ -162,6 +216,7 @@ function WidgetCard({ botId, threadId, messageId, payload, viewOnly }: { botId: 
     const saved: Promise<unknown> = Promise.resolve().then(() => flushBotPatches(botId));
     const unsaved = (): WidgetSendResult => ({ ok: false, refused: false });
     void saved.then(() => sendWidgetAction({ botId, threadId, messageId, ref, rev: payload.rev ?? 0, values: sending, other: sendingOther, sendId }), unsaved).then((result) => {
+      if (sequence !== sendSequence.current) return;
       sendingNow.current = false;
       if (!mounted.current) return;
       if (!result.ok) {
@@ -172,6 +227,13 @@ function WidgetCard({ botId, threadId, messageId, payload, viewOnly }: { botId: 
         return;
       }
       retry.current = undefined;
+      if (result.message?.widget) {
+        if (!result.message.widget.settled) answering.current = false;
+        setPending(undefined);
+        onPatched?.(result.message);
+        if (result.message.widget.settled) setSettledHere(result.message.widget.settled);
+        return;
+      }
       if (entry.tone) {
         setSettledHere({ ref, label: entry.label, tone: entry.tone, at: Date.now(), sendId, ...(sending ? { values: sending } : {}), ...(sendingOther ? { other: sendingOther } : {}) });
         return;
@@ -215,6 +277,7 @@ function WidgetCard({ botId, threadId, messageId, payload, viewOnly }: { botId: 
     fields,
     actions,
     pendingRef: pending,
+    allowSchoolManual: allowManual,
     sentRef: sent,
     press,
     imagesAllowed,
@@ -232,13 +295,14 @@ function WidgetCard({ botId, threadId, messageId, payload, viewOnly }: { botId: 
         ref={watch}
         role="group"
         aria-label={name}
+        tabIndex={-1}
         aria-busy={pending !== undefined || undefined}
         data-widget={messageId}
         data-widget-state={settled ? "settled" : viewOnly ? "view-only" : pending !== undefined ? "sending" : "live"}
         data-widget-compact={compact || undefined}
-        className={cn("w-full text-start", WIDTH[widgetString(root, "size") ?? "lg"] ?? WIDTH.lg)}
+        className={cn("w-full text-start focus:outline-none", WIDTH[widgetString(root, "size") ?? "lg"] ?? WIDTH.lg)}
       >
-        <div className={cn(SURFACE, pending !== undefined && "opacity-[0.55]")}>
+        <div className={cn(SURFACE, pending !== undefined && !suggestingSchool && "opacity-[0.55]")}>
           {headed && (
             <div className={cn("flex items-start gap-3 px-4 pt-3.5", kids(root).length ? "pb-3" : "pb-3.5")}>
               <div className="min-w-0 flex-1">
@@ -255,6 +319,9 @@ function WidgetCard({ botId, threadId, messageId, payload, viewOnly }: { botId: 
             </div>
           )}
           <WidgetBody root={root} headed={headed} />
+          {suggestingSchool && (
+            <p role="status" className="px-4 pb-3.5 text-[13px] text-ink-secondary">{t("server.school.loadingSuggestions")}</p>
+          )}
           {problem && (
             <div id={errorId} role="alert" className="mx-4 flex items-start gap-2 border-t border-ink/[0.12] pb-3.5 pt-3 text-[13px] leading-[18px] text-danger">
               <CircleAlert aria-hidden="true" size={14} className="mt-0.5 shrink-0" />
@@ -268,7 +335,7 @@ function WidgetCard({ botId, threadId, messageId, payload, viewOnly }: { botId: 
             {cancel && <WidgetButton actionRef="cancel" label={cancel.label} look="outline" />}
           </div>
         )}
-        <span role="status" className="sr-only">{pending !== undefined ? t("widget.sending") : sent !== undefined ? t("widget.sent") : ""}</span>
+        <span role="status" className="sr-only">{pending !== undefined && !suggestingSchool ? t("widget.sending") : sent !== undefined ? t("widget.sent") : ""}</span>
       </div>
     </WidgetFormProvider>
   );

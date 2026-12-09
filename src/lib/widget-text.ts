@@ -29,7 +29,7 @@ function wordsOf(text: WidgetText): string {
     if (Object.values(text.params ?? {}).some((value) => typeof value === "object")) throw new Error(`notice ${text.key} takes flat params`);
     return noticeWords(text.key, text.params as ServerTextParams | undefined);
   }
-  if (!text.key.startsWith("brief.") || !Object.hasOwn(en, text.key)) throw new Error(`unknown card text ${text.key}`);
+  if ((!text.key.startsWith("brief.") && !text.key.startsWith("server.school.")) || !Object.hasOwn(en, text.key)) throw new Error(`unknown card text ${text.key}`);
   const params = Object.fromEntries(Object.entries(text.params ?? {}).map(([name, value]) => [name, paramText(value)]));
   if (text.key.startsWith("brief.inbox.") && typeof params.amountValue === "string" && Number.isFinite(Number(params.amountValue))) {
     params.amount = new Intl.NumberFormat(intlLocale()).format(Number(params.amountValue));
@@ -56,6 +56,19 @@ function localizeNode(node: WidgetNode): WidgetNode {
     } catch {
       continue;
     }
+  }
+  if (Array.isArray(node.options)) {
+    next.options = node.options.map((option) => {
+      if (!option || typeof option !== "object") return option;
+      const rec = option as { label?: unknown; value?: unknown; i18n?: unknown };
+      const labelText = rec.i18n && typeof rec.i18n === "object" && "key" in rec.i18n ? rec.i18n as WidgetText : undefined;
+      if (!labelText) return option;
+      try {
+        return { ...rec, label: wordsOf(labelText) };
+      } catch {
+        return option;
+      }
+    });
   }
   if (node.children) next.children = node.children.map(localizeNode);
   return next;

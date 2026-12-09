@@ -81,6 +81,7 @@ Use only mapped, tested commands:
 - [Chat widgets: prompts to try with a real bot](widget-prompts.md)
 - [Phone web app installation and safe areas](phone-web-app.md)
 - [Welcome flow and guided tour](onboarding.md)
+- [School onboarding](school-onboarding.md)
 - [Channels](channels.md)
 - [Automatic thread titles](thread-titles.md)
 - [In-chat team coordination](room-coordination.md)

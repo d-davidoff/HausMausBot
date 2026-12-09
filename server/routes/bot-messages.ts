@@ -6,7 +6,7 @@ import { ROOM_VIEW_ONLY } from "../../shared/app.ts";
 import { approvalModeFor } from "../../shared/approval-mode.ts";
 import { isPersistentQuestionCard } from "../../shared/ask-question.ts";
 import { normalizeReaction, reactionAnswer } from "../../shared/reactions.ts";
-import type { WidgetAction } from "../../shared/widget.ts";
+import type { WidgetAction, WidgetOther, WidgetValues } from "../../shared/widget.ts";
 import { parseFollowUp } from "../../shared/follow-up.ts";
 import { personWait } from "../../shared/person-wait.ts";
 import type { ResolvedSender } from "../../shared/wire.ts";
@@ -133,8 +133,27 @@ export interface BotMessageRouteDeps {
   harnessCardOutcome(threadId: string, requestId: string, behavior: Behavior, message: unknown): Promise<string | undefined>;
   /** What a press on one of the bot's own server-built cards is about, from the server's records; null leaves the press the person's plain answer. */
   pressRecords(bot: BotRecord, action: WidgetAction): string | null;
-  /** A press the server answers itself, with no turn: handled, refused (not the owner or an admin), or null for an ordinary press. */
-  serverPress(bot: BotRecord, threadId: string, messageId: string, action: WidgetAction, auth: RequestAuth): "handled" | "refused" | null;
+  /** A press the server answers itself, with no turn: handled, refused (not the owner or an admin), updated card/error, or null for an ordinary press. */
+  serverPress(
+    bot: BotRecord,
+    threadId: string,
+    messageId: string,
+    action: WidgetAction,
+    auth: RequestAuth,
+    press?: { ref: string; rev: number; values: WidgetValues; other?: WidgetOther; sendId?: string },
+  ):
+    | "handled"
+    | "refused"
+    | { kind: "handled"; message?: Message }
+    | { kind: "error"; status: 400 | 403 | 404 | 409 | 500; error: string }
+    | null
+    | Promise<
+      | "handled"
+      | "refused"
+      | { kind: "handled"; message?: Message }
+      | { kind: "error"; status: 400 | 403 | 404 | 409 | 500; error: string }
+      | null
+    >;
   /** Shows a 👍 or 👎 relayed from another app on the message it answered, as that person's reaction. */
   relayedReaction(threadId: string, messageId: string, person: { email?: string; name?: string }, emoji: string): void;
   /** The conversation an answer to this card belongs to: a run's own, for the copy its automation posted in a chat. */
@@ -303,9 +322,15 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const sendId = parseSendId(body.sendId) ?? (phone ? randomUUID() : undefined);
       const press = pressed ? prepareWidgetPress(store, threadId, body.widgetAction, sendId) : null;
       if (press && !press.ok) return json(res, press.status, { error: press.error });
-      const answered = press ? serverPress(bot, threadId, press.messageId, press.action, auth) : null;
+      const answered = press
+        ? await serverPress(bot, threadId, press.messageId, press.action, auth, { ref: press.ref, rev: press.rev, values: press.values, ...(press.other ? { other: press.other } : {}), ...(sendId ? { sendId } : {}) })
+        : null;
       if (answered === "handled") return json(res, 202, { ok: true, threadId, handled: true });
       if (answered === "refused") return json(res, 403, userError("serverError.chat.ownerOrAdmin"));
+      if (answered && typeof answered === "object") {
+        if (answered.kind === "handled") return json(res, 202, { ok: true, threadId, handled: true, ...(answered.message ? { message: answered.message } : {}) });
+        if (answered.kind === "error") return json(res, answered.status, { error: answered.error });
+      }
       // acceptDirectSend checks these again; nothing awaits between.
       const refused = directSendRefusal(bot.id, threadId);
       if (refused) return json(res, refused.status, refused.body);

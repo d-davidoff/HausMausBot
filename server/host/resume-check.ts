@@ -25,6 +25,7 @@ export interface ResumeCheckDeps {
   context(): { rebuildBytes?: number; replayToolHistory?: boolean } | undefined;
   everyBotRules(): string | undefined;
   sectionPrompt(section: string | undefined): string;
+  botContextPrompt?(botId: string): string;
   folderToFollow(bot: BotRecord, threadId: string, task: TaskRecord, driverKind: string): string | undefined;
   externalMarker(lastInstanceId: string | undefined): string | undefined;
   strictResume(instanceId: string): boolean;
@@ -48,7 +49,8 @@ export function createResumeCheck(deps: ResumeCheckDeps) {
   // What a resumed session keeps from its launch; Codex reasserts model and provider on resume, but an in-flight turn and an omitted effort keep the prior selection.
   const sessionConfigFor = (bot: BotRecord, driverKind: string, model: string | undefined, effort: string | undefined) => {
     const rules = deps.everyBotRules()?.trim();
-    const persistentConfig = [bot.name, bot.title, bot.description, deps.sectionPrompt(bot.section), ...(rules ? [rules] : []), ...(driverKind === "codex" ? [model, effort ?? null] : [])];
+    const extra = deps.botContextPrompt?.(bot.id)?.trim();
+    const persistentConfig = [bot.name, bot.title, bot.description, deps.sectionPrompt(bot.section), ...(extra ? [extra] : []), ...(rules ? [rules] : []), ...(driverKind === "codex" ? [model, effort ?? null] : [])];
     return (soul: string | undefined): string => createHash("sha256").update(JSON.stringify([...persistentConfig, soul])).digest("hex").slice(0, 16);
   };
 

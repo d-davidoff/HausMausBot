@@ -124,3 +124,20 @@ describe("who becomes the Chief of Staff on the first run", () => {
     expect(createChiefPatch({ defaultBot: {}, sidebarHidden: true }, maus), "back in the sidebar").toEqual({ welcomed: true, sidebarHidden: false });
   });
 });
+
+describe("school onboarding discovery priority", () => {
+  it("prioritizes school first when AI is ready and school is active, preserving remaining steps", () => {
+    expect(setupSteps({ aiReady: true, ownBots: 0, onCloud: false, team: false, remote: false, school: true })).toEqual([
+      "school", "bots", "apps", "phone", "cloud",
+    ]);
+    expect(introChips({ aiReady: true, ownBots: 0, onCloud: false, team: false, remote: false, school: true })).toEqual([
+      "school", "apps", "phone", "cloud",
+    ]);
+  });
+
+  it("omits school until AI is ready or when school discovery is off", () => {
+    expect(setupSteps({ aiReady: false, ownBots: 0, onCloud: false, team: false, remote: false, school: true })).not.toContain("school");
+    expect(introChips({ aiReady: false, ownBots: 0, onCloud: false, team: false, remote: false, school: true })).not.toContain("school");
+    expect(setupSteps({ aiReady: true, ownBots: 0, onCloud: false, team: false, remote: false, school: false })).not.toContain("school");
+  });
+});

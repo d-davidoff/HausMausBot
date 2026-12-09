@@ -106,7 +106,7 @@ import { activeLocale, intlLocale, t } from "@/lib/i18n";
 import { COMPACT_BUBBLE } from "@/lib/compact-chip";
 import { groupTranscript, isStatusActivity, turnDurations, workedLabel } from "@/lib/activity-runs";
 import { StatusActivityRow } from "@/components/StatusActivityRow";
-import { CancelledTurnRow } from "./CancelledTurnRow";
+import { CancelledTurnRow } from "./CancelledTurnRow"; import { SchoolOnboardingEntry } from "./school/SchoolOnboardingEntry"; import { SchoolTutorStarter } from "./school/SchoolTutorStarter";
 import { ActivityRun } from "./ActivityRun";
 import { TurnNarrationRun } from "./TurnNarrationRun";
 import { BubbleEditor } from "./BubbleEditor";
@@ -1099,7 +1099,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
               onReply={selectReply}
             />
           </PagePaneContext></ChatBusyContext></LiveToolsContext></TeamMemorySavesContext></ChatRowsContext.Provider>
-          {stopNoticeDue(messages, stoppedAt, busy) && <CancelledTurnRow name={PERSON_STOPPED_TURN_NAME} />}
+          {stopNoticeDue(messages, stoppedAt, busy) && <CancelledTurnRow name={PERSON_STOPPED_TURN_NAME} />}{bot.defaultBot && !bot.hidden && <SchoolOnboardingEntry bot={bot} messages={messages} />}<SchoolTutorStarter bot={bot} messages={messages} canWrite={mayWrite} />
           {laterCount > 0 && (
             <div className="flex justify-center">
               <button

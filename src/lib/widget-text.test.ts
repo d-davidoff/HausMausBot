@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { setLocale } from "./i18n";
 import { localizedCard } from "./widget-text";
-import type { WidgetNode, WidgetPayload } from "../../shared/widget";
+import { parseWidgetInput, type WidgetNode, type WidgetPayload } from "../../shared/widget";
 import { DATA_DIR } from "../../server/config";
 import { createBrief } from "../../server/host/brief";
 import { closeMessageDb } from "../../server/message-db";
@@ -78,5 +78,30 @@ describe("a server card in the person's language", () => {
     expect(localizedCard(card({ value: { key: "chat.notice.resumingAfterRestart" } }), true).root.children![0]!.value).toBe("Retomando após uma reinicialização");
     expect(localizedCard(card({ value: { key: "brief.card.meetingLine", params: { title: "Standup" } } }), true).root.children![0]!.value).toBe("8:30 AM · Standup");
     expect(localizedCard(card({ value: { key: "brief.card.meetingLine", params: { time: { at, style: "clock" }, title: "<b>x</b>" } } }), true).root.children![0]!.value).toBe("11:30 UTC · <b>x</b>");
+  });
+
+  it("translates server.school card text, placeholder, and Select options on server cards", () => {
+    const school = parseWidgetInput({
+      type: "Card",
+      title: "School setup",
+      i18n: { title: { key: "server.school.step1.title" } },
+      children: [
+        {
+          type: "Select",
+          name: "country",
+          placeholder: "Choose country or region",
+          options: [{ value: "DE", label: "Germany", i18n: { key: "server.school.country.germany" } }],
+          i18n: { placeholder: { key: "server.school.field.countryPlaceholder" } },
+        },
+      ],
+    });
+    if (!school.ok) throw new Error(school.error);
+    setLocale("de");
+    const localized = localizedCard({ v: 1, root: school.value }, true).root;
+    expect(localized.title).toBe("Schuleinrichtung");
+    const select = localized.children![0]!;
+    expect(select.placeholder).toBe("Land wählen oder eingeben");
+    expect((select.options as Array<{ label: string }>)[0]!.label).toBe("Deutschland");
+    setLocale("en");
   });
 });

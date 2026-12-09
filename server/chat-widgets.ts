@@ -2,7 +2,7 @@
 import { tagsDevs } from "../shared/devs-mention.ts";
 import {
   parseWidgetInput, resolveWidgetAction, widgetActions, widgetFieldOptions, widgetFields, widgetToText, WIDGET_LIMITS,
-  type WidgetAction, type WidgetNode, type WidgetPayload, type WidgetRoot, type WidgetSettled,
+  type WidgetAction, type WidgetNode, type WidgetOther, type WidgetPayload, type WidgetRoot, type WidgetSettled, type WidgetValues,
 } from "../shared/widget.ts";
 import type { MausColor } from "../shared/wire.ts";
 import type { ChatApps } from "./chat-apps.ts";
@@ -182,9 +182,13 @@ export type WidgetPress =
   | {
       ok: true;
       messageId: string;
+      ref: string;
+      rev: number;
       text: string;
       label: string;
       action: WidgetAction;
+      values: WidgetValues;
+      other?: WidgetOther;
       /** This press folds the widget (confirm, cancel, submit) and has not yet. */
       settles: boolean;
       /** Call once the message is accepted, with its `queueId` when it was queued. */
@@ -235,9 +239,13 @@ export function prepareWidgetPress(
   return {
     ok: true,
     messageId,
+    ref,
+    rev: payload.rev ?? 0,
     text: resolved.text,
     label,
     action,
+    values: resolved.values,
+    ...(resolved.other ? { other: resolved.other } : {}),
     settles: Boolean(tone) && !retry,
     settle: (queueId) => {
       // Read again: two requests for one press can both get here, and the bot may have replaced the tree meanwhile.

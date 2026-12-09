@@ -505,6 +505,9 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
    * bots' work) rather than the bot: replayed to the bot only as labelled
    * data, never as its own words, and never edited by a bot. */
   serverCard?: true;
+  /** Initial greeting of a subject tutor created by school onboarding; the
+   * chat renders optional starter chips until dismissed or a user line is sent. */
+  schoolStarter?: { subject: string };
   /** A setup suggestion the device renders in its own words (server/host/helper-suggestion.ts); `text` is the English. */
   setupSuggestion?: { kind: "helperKey"; answer?: "notNow" };
   /** A setting's own control, drawn in chat by a device that has it (app_settings show_card); `text` is the English for

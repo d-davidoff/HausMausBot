@@ -7,18 +7,28 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setWelcomingBot, stageIntro } from "@/lib/default-bot";
 import { setLocale, t } from "@/lib/i18n";
+import { resetSchoolOnboardingStateForTests } from "@/lib/school-onboarding-state";
 import type { Bot, InstanceInfo, Message } from "@/state/store";
 import type { HelperFollowupFacts } from "../../shared/helper-followup";
 
 const f = vi.hoisted(() => ({
-  state: {} as Record<string, unknown>, dispatch: vi.fn(), advanced: false, local: false, reduced: false,
+  state: {} as Record<string, unknown>, dispatch: vi.fn(), advanced: false, local: false, reduced: false, admin: true,
   services: {} as Record<string, { connected: boolean }>, phones: [] as unknown[], found: null as unknown, detect: vi.fn(),
-  followups: [] as unknown[], saves: true, bots: 0, routines: 0,
+  followups: [] as unknown[], saves: true, bots: 0, routines: 0, schoolStatus: {} as unknown, startedSchool: [] as unknown[],
+  schoolStartError: null as Error | null,
 }));
+vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => f.admin }));
 vi.mock("@/state/store", () => ({
   useStore: () => ({ state: f.state, dispatch: f.dispatch }),
   api: async (path: string, init?: { body?: string }) => {
     if (path === "/api/phones") return { phones: f.phones };
+    if (path === "/api/school-onboarding") return f.schoolStatus;
+    if (path === "/api/school-onboarding/start") {
+      if (f.schoolStartError) throw f.schoolStartError;
+      const body = JSON.parse(init?.body ?? "{}") as Record<string, unknown>;
+      f.startedSchool.push(body);
+      return { ok: true, state: { version: 1, status: "not_started", department: "School", assistants: {}, updatedAt: 1 } };
+    }
     if (path.endsWith("/helper-followup")) {
       const body = JSON.parse(init?.body ?? "{}");
       f.followups.push(body);
@@ -88,6 +98,11 @@ beforeEach(() => {
   f.saves = true;
   f.bots = 0;
   f.routines = 0;
+  f.admin = true;
+  f.schoolStatus = {};
+  f.startedSchool.length = 0;
+  f.schoolStartError = null;
+  resetSchoolOnboardingStateForTests();
   f.state = { bots: [maus()], instances: [claude(true)], config: { profile: { name: "" } } };
   stageIntro(null);
   setWelcomingBot(null);
@@ -332,5 +347,87 @@ describe("in Advanced mode", () => {
     expect(setupAction("apps")).toEqual({ type: "togglePlugins", open: true, surface: "apps" });
     expect(setupAction("phone")).toMatchObject({ type: "toggleAppSettings", section: "phone", phonePairing: true });
     expect(setupAction("cloud")).toEqual({ type: "openCloudAdd", source: "app_onboarding" });
+  });
+
+  it("prioritizes Set up school first in Advanced mode when school onboarding is active and AI is ready, and omits it under default experience", async () => {
+    f.schoolStatus = { state: { version: 1, status: "not_started", department: "School", assistants: {}, updatedAt: 0 }, aiReady: true };
+    f.state = { ...f.state, config: { profile: { name: "" }, features: { experience: "school" } } };
+    await show();
+    expect(chips()).toEqual(["school", "bots", "apps", "phone", "cloud"]);
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-helper-step="school"]')?.click(); });
+    await settle();
+    expect(f.startedSchool).toEqual([{ threadId: "t", mode: "setup" }]);
+
+    f.state = { ...f.state, config: { profile: { name: "" }, features: { experience: "default" } } };
+    await show();
+    expect(chips()).toEqual(["bots", "apps", "phone", "cloud"]);
+  });
+
+  it("shows an inline retry error on non-409 failure and hides Set up school step when an open widget exists in Advanced mode", async () => {
+    f.schoolStatus = { state: { version: 1, status: "not_started", department: "School", assistants: {}, updatedAt: 0 }, aiReady: true };
+    f.state = { ...f.state, config: { profile: { name: "" }, features: { experience: "school" } } };
+    f.schoolStartError = Object.assign(new Error("Temporary error"), { status: 500 });
+    await show();
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-helper-step="school"]')?.click(); });
+    await settle();
+    expect(chips()).toContain("school");
+    expect(host.querySelector('[data-school-start-error]')?.textContent).toContain("Temporary error");
+
+    f.schoolStartError = null;
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-helper-step="school"]')?.click(); });
+    await settle();
+    expect(f.startedSchool).toEqual([{ threadId: "t", mode: "setup" }]);
+    expect(host.querySelector('[data-school-start-error]')).toBeNull();
+
+    f.state = {
+      ...f.state,
+      bots: [maus({
+        messages: [{
+          id: "w1",
+          role: "bot",
+          kind: "widget",
+          at: 1,
+          serverCard: true,
+          widget: { v: 1, root: { id: "n0", type: "Card", children: [{ id: "n1", type: "Button", label: "Review", onClickAction: { type: "school_review", payload: {} } }] } },
+        }],
+      })],
+    };
+    await show();
+    expect(chips()).toEqual(["bots", "apps", "phone", "cloud"]);
+  });
+});
+
+describe("school onboarding in Simple mode", () => {
+  it("puts Set up school chip first after AI connection while keeping greeting and generic chips", async () => {
+    f.reduced = true;
+    f.schoolStatus = { state: { version: 1, status: "not_started", department: "School", assistants: {}, updatedAt: 0 }, aiReady: true };
+    f.state = { ...f.state, config: { profile: { name: "" }, features: { experience: "school" } } };
+    await show(false, saved({ ai: "own", apps: [], bots: 0, routines: 0 }));
+    expect(lines()).toHaveLength(4);
+    expect(chips()).toEqual(["school", "apps", "phone"]);
+
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-helper-step="school"]')?.click(); });
+    await settle();
+    expect(f.startedSchool).toEqual([{ threadId: "t", mode: "setup" }]);
+  });
+
+  it("keeps Set up school chip visible with an inline retry error on non-409 failure in Simple mode", async () => {
+    f.reduced = true;
+    f.schoolStatus = { state: { version: 1, status: "not_started", department: "School", assistants: {}, updatedAt: 0 }, aiReady: true };
+    f.state = { ...f.state, config: { profile: { name: "" }, features: { experience: "school" } } };
+    f.schoolStartError = Object.assign(new Error("Server unavailable"), { status: 500 });
+    await show(false, saved({ ai: "own", apps: [], bots: 0, routines: 0 }));
+
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-helper-step="school"]')?.click(); });
+    await settle();
+    expect(chips()).toContain("school");
+    expect(host.querySelector('[data-school-start-error]')?.textContent).toContain("Server unavailable");
+
+    f.schoolStartError = null;
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-helper-step="school"]')?.click(); });
+    await settle();
+    expect(f.startedSchool).toEqual([{ threadId: "t", mode: "setup" }]);
+    expect(chips()).not.toContain("school");
+    expect(host.querySelector('[data-school-start-error]')).toBeNull();
   });
 });

@@ -18,10 +18,10 @@ export interface WidgetText {
 }
 
 /** The fields of one widget node a server card names by key. */
-export type WidgetTextFields = Partial<Record<"value" | "label" | "title" | "caption", WidgetText>>;
+export type WidgetTextFields = Partial<Record<"value" | "label" | "title" | "caption" | "placeholder", WidgetText>>;
 
-const FIELDS = ["value", "label", "title", "caption"] as const;
-const KEY = /^(?:brief|chat\.notice|server\.meetings)\.[\w.]{1,80}$/;
+const FIELDS = ["value", "label", "title", "caption", "placeholder"] as const;
+const KEY = /^(?:brief|chat\.notice|server\.meetings|server\.school)\.[\w.]{1,80}$/;
 const STYLES = new Set<WidgetMoment["style"]>(["clock", "bareClock", "longDate", "shortDate"]);
 const MAX_PARAMS = 8;
 const MAX_DEPTH = 3;
@@ -55,6 +55,10 @@ function readText(raw: unknown, depth: number): WidgetText | undefined {
   const entries = Object.entries(raw.params).slice(0, MAX_PARAMS).map(([name, value]) => [name, readParam(value, depth)] as const);
   if (entries.some(([name, value]) => value === undefined || !/^\w{1,32}$/.test(name))) return undefined;
   return { key: raw.key, params: Object.fromEntries(entries) as Record<string, WidgetTextParam> };
+}
+
+export function readWidgetTextValue(raw: unknown): WidgetText | undefined {
+  return readText(raw, 0);
 }
 
 /** A node's `i18n` as it may be kept: anything malformed is dropped, and the node keeps its English. */

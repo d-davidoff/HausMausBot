@@ -1,3 +1,4 @@
+import { isSchoolManualAction } from "../../../shared/school-onboarding";
 import { createContext, useContext, type Ref } from "react";
 import { Calendar, Check, ChevronsUpDown, LoaderCircle, X } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -16,6 +17,7 @@ export interface WidgetForm {
   chooseOther: (name: string) => void;
   setOther: (name: string, text: string) => void;
   locked: boolean;
+  allowSchoolManual?: boolean;
   invalid?: string;
   errorId: string;
   fields: ReadonlyMap<string, WidgetField>;
@@ -44,7 +46,7 @@ export const widgetFieldId = (form: WidgetForm, name: string): string => `${form
 
 export function widgetCanPress(form: WidgetForm, entry: WidgetActionEntry | undefined): entry is WidgetActionEntry {
   if (!entry) return false;
-  return entry.client ? form.pendingRef === undefined : !form.locked;
+  return entry.client ? form.pendingRef === undefined : !form.locked || Boolean(form.allowSchoolManual && isSchoolManualAction(entry.action));
 }
 
 export function WidgetGlyph({ name, size = 16, className }: { name: unknown; size?: number; className?: string }) {
@@ -344,7 +346,7 @@ export function WidgetInput({ node, bare }: { node: WidgetNode; bare: boolean })
       type={widgetString(node, "inputType") ?? "text"}
       dir="auto"
       value={field.text}
-      maxLength={WIDGET_LIMITS.fieldValue}
+      maxLength={widgetNumber(node, "maxLength") ?? WIDGET_LIMITS.fieldValue}
       placeholder={widgetString(node, "placeholder")}
       pattern={widgetString(node, "pattern")}
       onChange={(event) => field.set(event.target.value)}
@@ -363,7 +365,7 @@ export function WidgetTextarea({ node }: { node: WidgetNode }) {
       dir="auto"
       rows={widgetNumber(node, "rows") ?? 3}
       value={field.text}
-      maxLength={WIDGET_LIMITS.fieldValue}
+      maxLength={widgetNumber(node, "maxLength") ?? WIDGET_LIMITS.fieldValue}
       placeholder={widgetString(node, "placeholder")}
       onChange={(event) => field.set(event.target.value)}
       className={cn(WIDGET_FIELD, "h-auto resize-none py-2", grows && "[field-sizing:content]")}

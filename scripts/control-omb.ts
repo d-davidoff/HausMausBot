@@ -171,6 +171,7 @@ export function verificationServerEnvironment(parentEnv: NodeJS.ProcessEnv, data
     OMB_BOTS_SAVE_CHECK: "1",
     // Thread rows beside the JSON are checked after each write, and a save that misses a thread change it made throws.
     OMB_THREAD_ROWS_CHECK: "1",
+    ...(parentEnv.OMB_EXPERIENCE ? { OMB_EXPERIENCE: parentEnv.OMB_EXPERIENCE } : {}),
   });
   // The fake engines' knobs are the one thing a caller may script into the child.
   for (const [key, value] of Object.entries(parentEnv)) {

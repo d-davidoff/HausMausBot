@@ -3,7 +3,7 @@
 // Model input is normalised here once; every renderer reads canonical trees only.
 import type { JsonValue } from "./json.ts";
 import { childNodes, nodeTypeProblem } from "./widget-input.ts";
-import { buttonSpecOf, dayList, readWidgetText, WIDGET_FALLBACK_LIMIT, widgetNumber, widgetString, widgetToText } from "./widget-text.ts";
+import { buttonSpecOf, dayList, readWidgetText, readWidgetTextValue, WIDGET_FALLBACK_LIMIT, widgetNumber, widgetString, widgetToText } from "./widget-text.ts";
 export { dayList, widgetNumber, widgetString, widgetToText };
 import { buttonStyle } from "./widget-button-style.ts";
 
@@ -366,7 +366,8 @@ const options: Reader = (raw, path) => {
     const value = line(200, "nonEmpty")(typeof record.value === "boolean" ? String(record.value) : record.value, `${at}.value`) as string;
     if (seen.has(value)) return fail(at, `repeats the value ${JSON.stringify(value)}`);
     seen.add(value);
-    return { label: (line(WIDGET_LIMITS.label)(record.label, `${at}.label`) as string | undefined) ?? value, value };
+    const labelText = record.i18n !== undefined ? readWidgetTextValue(record.i18n) : undefined;
+    return { label: (line(WIDGET_LIMITS.label)(record.label, `${at}.label`) as string | undefined) ?? value, value, ...(labelText ? { i18n: labelText } : {}) };
   });
 };
 
@@ -490,7 +491,7 @@ const SPECS: Record<string, NodeSpec> = {
   DayPicker: { props: { ...FIELD, defaultValue: weekdaysReader } },
   Checkbox: { props: { ...FIELD, defaultChecked: on } },
   RadioGroup: { props: { ...FIELD, options, defaultValue: text(200), direction: oneOf("row", "col"), ariaLabel: line(WIDGET_LIMITS.title) } },
-  Input: { props: { ...FIELD, inputType, placeholder: PLACEHOLDER, defaultValue: text(WIDGET_LIMITS.fieldValue), pattern: text(200) } },
+  Input: { props: { ...FIELD, inputType, placeholder: PLACEHOLDER, defaultValue: text(WIDGET_LIMITS.fieldValue), pattern: text(200), maxLength: integer(1, WIDGET_LIMITS.fieldValue) } },
   Textarea: { props: { ...FIELD, placeholder: PLACEHOLDER, defaultValue: text(WIDGET_LIMITS.fieldValue), rows: integer(1, 12), maxRows: integer(1, 20), autoResize: on } },
   Transition: { props: {}, children: "one" },
 };
