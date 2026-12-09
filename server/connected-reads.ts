@@ -564,15 +564,16 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal, onAbort: () =
 }
 
 /** The account to name per app, for apps with several connected. */
-type AppAccounts = Partial<Record<ConnectedApp, string>>;
+export type AppAccounts = Partial<Record<ReadApp, string>>;
+type ConnectedAppAccounts = Partial<Record<ConnectedApp, string>>;
 
 export interface ConnectedReadDeps {
   connected(): Promise<Partial<Record<ConnectedApp, boolean | "pending">> | null>;
   /** The account to read for each app with several connected (Composio refuses a read that names none then); an app
    *  with one is left out, and its reads name no account. Asked once per session, with the bot the session reads for. */
-  accounts?(botId?: string): Promise<AppAccounts>;
+  accounts?(botId?: string): Promise<ConnectedAppAccounts>;
   /** The accounts a read names while that lookup is failing, for a bot limited to some accounts. */
-  fallbackAccounts?(botId?: string): AppAccounts;
+  fallbackAccounts?(botId?: string): ConnectedAppAccounts;
   relay(payload: unknown, transportSessionId: string | undefined, signal: AbortSignal): Promise<{ status: number; bytes: Uint8Array; transportSessionId?: string }>;
   readTimeoutMs?: number;
 }
@@ -617,8 +618,9 @@ export interface MailBodySession extends ReadSession {
 
 export interface ConnectedReads {
   connected(): Promise<Partial<Record<ConnectedApp, boolean | "pending">> | null>;
-  /** `botId`: the bot the reads are for, so an account limit of its own picks the account. */
-  session(botId?: string): ReadSession;
+  /** `botId`: the bot the reads are for, so an account limit of its own picks the account. `named`: the account to read
+   * per app, chosen by the caller; an app it leaves out reads the one the lookup picks. */
+  session(botId?: string, named?: AppAccounts): ReadSession;
 }
 
 // A 50-email page is past the connected-apps service's size limit and comes back shortened; 20 fits, and a page that
@@ -628,16 +630,16 @@ const GMAIL_PAGE_MIN = 5;
 const GMAIL_PAGES = 6;
 
 /** The account lookup one multi-request read keeps for all its requests. */
-type AccountPin = { accounts?: Promise<AppAccounts> };
+type AccountPin = { accounts?: Promise<ConnectedAppAccounts> };
 
 const appOf = (slug: string): ConnectedApp => (slug.startsWith("GMAIL_") ? "gmail" : slug.startsWith("OUTLOOK_") ? "outlook" : slug.startsWith("GOOGLETASKS_") ? "googletasks" : "googlecalendar");
 
-export function createConnectedReads(deps: ConnectedReadDeps): Omit<ConnectedReads, "session"> & { session(botId?: string): MailBodySession } {
+export function createConnectedReads(deps: ConnectedReadDeps): Omit<ConnectedReads, "session"> & { session(botId?: string, named?: AppAccounts): MailBodySession } {
   const readTimeoutMs = deps.readTimeoutMs ?? READ_TIMEOUT_MS;
 
-  function session(botId?: string): MailBodySession {
+  function session(botId?: string, named: AppAccounts = {}): MailBodySession {
     let opened: Promise<string | undefined> | undefined;
-    let accounts: Promise<AppAccounts> | undefined;
+    let accounts: Promise<ConnectedAppAccounts> | undefined;
 
     async function open(signal: AbortSignal): Promise<string | undefined> {
       const init = await deps.relay({
@@ -656,7 +658,7 @@ export function createConnectedReads(deps: ConnectedReadDeps): Omit<ConnectedRea
     async function call(slug: string, args: Record<string, unknown>, options: { signal?: AbortSignal; gone?: (toolError: string) => boolean; shortened?: boolean; pin?: AccountPin } = {}): Promise<unknown> {
       const { gone, shortened, pin, signal = AbortSignal.timeout(readTimeoutMs) } = options;
       const app = appOf(slug);
-      let account: string | undefined;
+      let account: string | undefined = app !== "googletasks" && Object.hasOwn(named, app) ? named[app] : undefined;
       try {
         signal.throwIfAborted();
         opened ??= open(signal).catch((error: unknown) => {
@@ -664,17 +666,19 @@ export function createConnectedReads(deps: ConnectedReadDeps): Omit<ConnectedRea
           throw error;
         });
         const transport = await opened;
-        // A failed lookup reads as the fallback (no account named, unless the bot is limited to some) and is asked again
-        // on the next read, not kept for the session.
-        const lookup = pin?.accounts ?? (accounts ??= deps.accounts?.(botId).catch((): AppAccounts => {
-          accounts = undefined;
-          return deps.fallbackAccounts?.(botId) ?? {};
-        }) ?? Promise.resolve<AppAccounts>({}));
-        if (pin) pin.accounts = lookup;
-        // The lookup counts toward this read's time limit; one that runs out is dropped so the next read asks again.
-        account = (await untilAborted(lookup, signal, () => {
-          if (accounts === lookup) accounts = undefined;
-        }))[app];
+        if (account === undefined) {
+          // A failed lookup reads as the fallback (no account named, unless the bot is limited to some) and is asked again
+          // on the next read, not kept for the session.
+          const lookup = pin?.accounts ?? (accounts ??= deps.accounts?.(botId).catch((): ConnectedAppAccounts => {
+            accounts = undefined;
+            return deps.fallbackAccounts?.(botId) ?? {};
+          }) ?? Promise.resolve<ConnectedAppAccounts>({}));
+          if (pin) pin.accounts = lookup;
+          // The lookup counts toward this read's time limit; one that runs out is dropped so the next read asks again.
+          account = (await untilAborted(lookup, signal, () => {
+            if (accounts === lookup) accounts = undefined;
+          }))[app];
+        }
         const answer = await deps.relay({
           jsonrpc: "2.0", id: CALL_ID, method: "tools/call",
           params: { name: MULTI_EXECUTE, arguments: { tools: [{ tool_slug: slug, arguments: args, ...(account ? { account } : {}) }] } },
