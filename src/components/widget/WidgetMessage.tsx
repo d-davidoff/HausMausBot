@@ -320,7 +320,7 @@ function WidgetCard({
           )}
           <WidgetBody root={root} headed={headed} />
           {suggestingSchool && (
-            <p role="status" className="px-4 pb-3.5 text-[13px] text-ink-secondary">{t("server.school.loadingSuggestions")}</p>
+            <p role="status" className="px-4 pb-3.5 text-[13px] text-ink-secondary">{t("schoolOnboarding.loadingSuggestions")}</p>
           )}
           {problem && (
             <div id={errorId} role="alert" className="mx-4 flex items-start gap-2 border-t border-ink/[0.12] pb-3.5 pt-3 text-[13px] leading-[18px] text-danger">

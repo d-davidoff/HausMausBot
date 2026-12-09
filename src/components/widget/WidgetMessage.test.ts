@@ -717,7 +717,7 @@ describe("pressing", () => {
     }));
     mount({ ...row(parsed.value), serverCard: true });
     await press(button("Suggest subjects")!);
-    expect(host.textContent).toContain(t("server.school.loadingSuggestions"));
+    expect(host.textContent).toContain(t("schoolOnboarding.loadingSuggestions"));
     expect(button("Continue without suggestions")?.disabled).toBe(false);
     await press(button("Continue without suggestions")!);
     await act(async () => { resolveSuggestions(reply(409, { error: "That review is stale" })); });
