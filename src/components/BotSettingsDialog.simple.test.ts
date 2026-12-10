@@ -135,7 +135,7 @@ const { BotSettingsDialog } = await import("./BotSettingsDialog");
 const { BotPanel } = await import("./bot-panel/PanelShell");
 const { PanelHero } = await import("./bot-panel/PanelHero");
 const { AvatarEditorCard } = await import("./bot-panel/AvatarEditorCard");
-const { DetailsTab, ModelRows } = await import("./bot-panel/DetailsTab");
+const { DetailsTab, InterfaceCard, ModelRows } = await import("./bot-panel/DetailsTab");
 const { BotConversations, NewThreadButton, ThreadsPage } = await import("./bot-panel/Conversations");
 const { SettingsPage } = await import("./bot-panel/SettingsPage");
 const { LibraryTab } = await import("./bot-panel/LibraryTab");
@@ -747,15 +747,18 @@ describe("the avatar editor", () => {
 
 
 describe("the Details tab", () => {
-  it("holds the threads, the routines, the computer and what to ask, in that order, with no setup, switch or thread rows", () => {
+  it("holds the interfaces, the threads, the routines, the computer and what to ask, in that order, with no setup, switch or thread rows", () => {
     const rendered = botTab(makeBot({ defaultBot: { person: "me@example.test" } }));
     expect(ofType(rendered, BotConversations)!.props.bot).toMatchObject({ id: "scout" });
     expect(ofType(rendered, BotKeeps)).toBeUndefined();
     expect(ofType(rendered, RoutinesCard)!.props.routines).toBe(fixture.derived.botRoutines);
-    const order = ['data-panel-card="conversations"', 'data-panel-card="routines"', 'data-panel-action="open-computer"', "data-panel-ask="]
+    const order = ['data-panel-card="ui-interface"', 'data-panel-card="conversations"', 'data-panel-card="routines"', 'data-panel-action="open-computer"', "data-panel-ask="]
       .map((marker) => rendered.html.indexOf(marker));
     expect(order.every((index) => index > -1)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(rendered.html).toContain(">Explore interfaces<");
+    expect(rendered.html).toContain(">Discover ways to interact with Scout<");
+    expect(rendered.html).toContain(">Try a different interface<");
     expect(rendered.html).toContain(">Threads<");
     for (const gone of ['data-panel-row="model"', 'data-panel-row="thinking"', 'data-panel-page="memory"', 'data-panel-page="skills"', 'data-panel-page="folder"',
       'data-panel-edit="soul"', 'data-panel-row="approval"', 'data-panel-row="goal"', 'data-panel-row="call-mode"', 'data-panel-page="apps"',
@@ -764,6 +767,19 @@ describe("the Details tab", () => {
     }
     expect(rendered.html).not.toContain(">Settings<");
     expect(switches(rendered.html)).toBe(0);
+  });
+
+  it("shows the active interface when set and lets the user dismiss the first-use prompt", () => {
+    const card = (bot: Bot) => capture(() => InterfaceCard({ bot, onOpen }));
+    const unset = card(makeBot());
+    expect(has(unset, "data-interface-prompt", "")).toBe(true);
+    click(find(unset, "data-dismiss-interface-prompt", ""));
+    expect(has(card(makeBot()), "data-interface-prompt", "")).toBe(false);
+
+    fresh();
+    const active = card(makeBot({ uiInterfaceLayout: "dashboard" }));
+    expect(active.html).toContain(">Active · Dashboard<");
+    expect(has(active, "data-interface-prompt", "")).toBe(false);
   });
 
   it("shows the computer as one row, named with the bot's name, saying whether it works, that opens the computer panel", () => {

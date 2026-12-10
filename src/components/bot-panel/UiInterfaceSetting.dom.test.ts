@@ -189,8 +189,9 @@ it("selects the Website interface for this bot", async () => {
   const root = createRoot(host);
   await act(async () => { root.render(createElement(UiInterfaceSetting, { bot: baseBot })); });
   await flush();
-  const tile = Array.from(host.querySelectorAll("button")).find((button) => button.textContent === "Website");
+  const tile = Array.from(host.querySelectorAll("button")).find((button) => button.textContent?.includes("Website"));
   expect(tile).toBeTruthy();
+  expect(tile!.textContent).toContain("Best for embedding a live web page or tool beside chat");
   await act(async () => { tile!.click(); });
   expect(dispatched).toEqual([
     { type: "updateBot", botId: "bot-1", patch: { uiInterfaceLayout: "website" } },

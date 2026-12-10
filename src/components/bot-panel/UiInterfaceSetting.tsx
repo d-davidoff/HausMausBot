@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { BookOpenText, Check, Download, Grid2x2Plus, Globe, Images, LayoutDashboard, Loader2, Puzzle } from "lucide-react";
+import { Check, Download, Loader2 } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -15,6 +15,7 @@ import {
 } from "../../../shared/ui-plugins";
 import { appLayoutId, parsePluginLayout, pluginLayoutId, type UiInterfaceLayout } from "../../../shared/wire";
 import { PHOTO_FRAME_PLUGIN_ID } from "../../../shared/dashboard-photos";
+import { InterfacePreview } from "./interface-previews";
 
 export function UiInterfaceSetting({ bot }: { bot: Bot }) {
   const dispatch = useStoreDispatch();
@@ -109,53 +110,39 @@ export function UiInterfaceSetting({ bot }: { bot: Bot }) {
       <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1" role="group" aria-label={t("botPanel.uiInterface.templates")}>
         <TemplateTile
           title={t("botPanel.uiInterface.dashboard")}
+          description={t("botPanel.uiInterface.dashboardDesc")}
           selected={bot.uiInterfaceLayout === "dashboard"}
           disabled={!canEdit || installingId !== null}
           onClick={() => selectLayout("dashboard")}
         >
-          <div className="flex h-full flex-col items-center justify-center gap-2 bg-inset text-ink-secondary">
-            <LayoutDashboard size={36} strokeWidth={1.4} aria-hidden="true" />
-          </div>
+          <InterfacePreview kind="dashboard" />
         </TemplateTile>
         <TemplateTile
-          title="Google Photos"
+          title={t("botPanel.uiInterface.photos")}
+          description={t("botPanel.uiInterface.photosDesc", { name: bot.name })}
           selected={activePluginId === PHOTO_FRAME_PLUGIN_ID}
           disabled={!canEdit || installingId !== null}
           onClick={() => selectLayout(pluginLayoutId(PHOTO_FRAME_PLUGIN_ID))}
         >
-          <div className="flex h-full items-center justify-center bg-inset text-ink-secondary">
-            <Images size={36} strokeWidth={1.4} aria-hidden="true" />
-          </div>
+          <InterfacePreview kind="photos" />
         </TemplateTile>
         <TemplateTile
           title={t("botPanel.uiInterface.cheatSheet")}
+          description={t("botPanel.uiInterface.cheatSheetDesc")}
           selected={bot.uiInterfaceLayout === "cheat-sheet"}
           disabled={!canEdit || installingId !== null}
           onClick={() => selectLayout("cheat-sheet")}
         >
-          <div className="flex h-full flex-col items-center justify-center gap-2 bg-inset text-ink-tertiary">
-            <BookOpenText size={36} strokeWidth={1.4} aria-hidden="true" />
-          </div>
-        </TemplateTile>
-        <TemplateTile
-          title={t("botPanel.uiInterface.custom")}
-          selected={bot.uiInterfaceLayout === "custom"}
-          disabled={!canEdit || installingId !== null}
-          onClick={() => selectLayout("custom")}
-        >
-          <div className="flex h-full items-center justify-center bg-inset text-ink-secondary">
-            <Grid2x2Plus size={36} strokeWidth={1.4} aria-hidden="true" />
-          </div>
+          <InterfacePreview kind="cheat-sheet" />
         </TemplateTile>
         <TemplateTile
           title={t("botPanel.uiInterface.website")}
+          description={t("botPanel.uiInterface.websiteDesc")}
           selected={bot.uiInterfaceLayout === "website"}
           disabled={!canEdit || installingId !== null}
           onClick={() => selectLayout("website")}
         >
-          <div className="flex h-full items-center justify-center bg-inset text-ink-secondary">
-            <Globe size={36} aria-hidden="true" />
-          </div>
+          <InterfacePreview kind="website" />
         </TemplateTile>
         {plugins.map((plugin) => {
           const isSelected = activePluginId === plugin.id;
@@ -164,18 +151,19 @@ export function UiInterfaceSetting({ bot }: { bot: Bot }) {
             <TemplateTile
               key={plugin.id}
               title={plugin.name}
+              description={plugin.description}
               selected={isSelected}
               disabled={!canEdit || installingId !== null}
               badge={!plugin.installed ? (isInstalling ? "installing" : "install") : undefined}
               onClick={() => void selectPlugin(plugin)}
             >
-              <div className="flex h-full items-center justify-center bg-inset text-ink-secondary">
-                {isInstalling ? (
-                  <Loader2 size={32} strokeWidth={1.5} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
-                ) : (
-                  <Puzzle size={36} strokeWidth={1.4} aria-hidden="true" />
-                )}
-              </div>
+              {isInstalling ? (
+                <div className="flex h-full items-center justify-center bg-inset text-ink-secondary">
+                  <Loader2 size={42} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
+                </div>
+              ) : (
+                <InterfacePreview kind="plugin" />
+              )}
             </TemplateTile>
           );
         })}
@@ -187,7 +175,7 @@ export function UiInterfaceSetting({ bot }: { bot: Bot }) {
             const layout = appLayoutId(app.botId, app.threadId, app.messageId);
             return <TemplateTile key={layout} title={`${app.title || t("botPanel.uiInterface.untitledApp")} · ${app.botName}`}
               selected={bot.uiInterfaceLayout === layout} disabled={!canEdit || installingId !== null} onClick={() => selectLayout(layout)}>
-              <div className="flex h-full items-center justify-center bg-inset text-ink-secondary"><Puzzle size={36} strokeWidth={1.4} aria-hidden="true" /></div>
+              <InterfacePreview kind="plugin" />
             </TemplateTile>;
           })}
         </div>
@@ -201,8 +189,9 @@ export function UiInterfaceSetting({ bot }: { bot: Bot }) {
   );
 }
 
-function TemplateTile({ title, selected, disabled, badge, onClick, children }: {
+function TemplateTile({ title, description, selected, disabled, badge, onClick, children }: {
   title: string;
+  description?: string;
   selected: boolean;
   disabled: boolean;
   badge?: "install" | "installing";
@@ -216,11 +205,11 @@ function TemplateTile({ title, selected, disabled, badge, onClick, children }: {
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        "group min-w-0 overflow-hidden rounded-[12px] border bg-card text-left transition-[border-color,box-shadow,transform] duration-150 enabled:hover:-translate-y-0.5 enabled:hover:border-accent-border enabled:hover:shadow-md enabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transform-none motion-reduce:transition-none",
+        "group flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card text-start transition-[border-color,box-shadow,transform] duration-150 enabled:hover:-translate-y-0.5 enabled:hover:border-accent-border enabled:hover:shadow-md enabled:active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-not-allowed disabled:opacity-60 motion-reduce:transform-none motion-reduce:transition-none",
         selected ? "border-accent ring-2 ring-accent/25" : "border-hairline",
       )}
     >
-      <div className="relative aspect-[16/10] overflow-hidden bg-inset">
+      <div className="relative aspect-[16/10] w-full overflow-hidden bg-inset">
         {children}
         {badge && !selected && (
           <span
@@ -241,7 +230,12 @@ function TemplateTile({ title, selected, disabled, badge, onClick, children }: {
           <Check size={14} aria-hidden="true" />
         </span>
       </div>
-      <span className="block truncate px-3 py-2.5 text-[13px] font-medium text-ink">{title}</span>
+      <div className="flex flex-col gap-0.5 px-3 py-2.5">
+        <span className="block truncate text-[13px] font-medium text-ink">{title}</span>
+        {description && (
+          <span className="line-clamp-2 text-[12px] leading-[16px] text-ink-secondary">{description}</span>
+        )}
+      </div>
     </button>
   );
 }

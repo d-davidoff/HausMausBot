@@ -35,7 +35,7 @@ export interface PageMeta {
 }
 
 export const PAGES: Record<PageId, PageMeta> = {
-  "ui-interface": { title: "botPanel.uiInterface", home: "details" },
+  "ui-interface": { title: "botPanel.uiInterface", home: "details", intro: "botPanel.uiInterface.intro" },
   settings: { title: "botPanel.page.settings", home: "details" },
   where: { title: "computer.simple.whereWorks", home: "details" },
   setup: { title: "botSetup.ideas", home: "details" },

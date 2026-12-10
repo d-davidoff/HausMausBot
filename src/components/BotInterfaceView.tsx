@@ -1,9 +1,7 @@
 import { t } from "@/lib/i18n";
 import type { Bot } from "@/state/store";
-import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { parseAppLayout, parsePluginLayout } from "../../shared/wire";
 import { PHOTO_FRAME_PLUGIN_ID } from "../../shared/dashboard-photos";
-import { ChatHeadPill } from "./ChatHeadPill";
 import { BotViewSwitcher } from "./BotViewSwitcher";
 import { useCaptionChrome } from "./DesktopCapabilities";
 import DashboardPage from "./dashboard/DashboardPage";
@@ -37,17 +35,13 @@ function renderInterfaceLayout(layout: Bot["uiInterfaceLayout"], botId: string, 
 }
 
 export function BotInterfaceView({ bot }: { bot: Bot }) {
-  const dispatch = useStoreDispatch();
-  const settingsOpen = useStoreSelector((state) => state.settingsOpen);
   const { dragProps, noDragStyle } = useCaptionChrome();
   return (
     <main aria-label={t("botPanel.uiInterface")} className="relative flex h-full min-w-0 flex-1 flex-col bg-app">
       <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center px-5 py-2.5 max-md:ps-14 max-md:pe-3">
         <div {...dragProps} className="pointer-events-auto min-w-0 max-w-full rounded-full p-1">
           <div style={noDragStyle} className="min-w-0 max-w-full">
-            <BotViewSwitcher botId={bot.id} view="ui-interface">
-              <ChatHeadPill bot={bot} avatar={{}} privacy={null} onToggle={() => dispatch({ type: "toggleSettings", open: !settingsOpen })} />
-            </BotViewSwitcher>
+            <BotViewSwitcher botId={bot.id} view="ui-interface" />
           </div>
         </div>
       </div>

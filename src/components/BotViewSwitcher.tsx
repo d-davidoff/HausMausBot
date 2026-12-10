@@ -9,12 +9,21 @@ export function BotViewSwitcher({ botId, view, enabled = true, children }: {
   botId: string;
   enabled?: boolean;
   view: "chat" | "ui-interface";
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   const dispatch = useStoreDispatch();
-  if (!enabled) return children;
+  if (!enabled) return children ?? null;
   return (
-    <div data-bot-view-switcher="" className={cn("flex min-w-0 max-w-full items-center gap-1 rounded-full pe-1 [&>:first-child]:shadow-none [&>:first-child]:ring-0", ELEVATED_FLOAT)}>
+    <div
+      data-bot-view-switcher=""
+      className={cn(
+        "flex min-w-0 max-w-full items-center rounded-full",
+        children
+          ? "gap-1 pe-1 [&>:first-child]:shadow-none [&>:first-child]:ring-0 [&_[data-chathead-pill]]:shadow-none [&_[data-chathead-pill]]:ring-0 [&_[data-chathead-switch]]:shadow-none [&_[data-chathead-switch]]:ring-0 [&>[data-chathead-pill-slot='covered']]:hidden [&:has([data-chathead-pill-slot='covered'])]:gap-0 [&:has([data-chathead-pill-slot='covered'])]:p-1"
+          : "gap-0 p-1",
+        ELEVATED_FLOAT,
+      )}
+    >
       {children}
       <Segmented
         label={t("botPanel.uiInterface.view")}

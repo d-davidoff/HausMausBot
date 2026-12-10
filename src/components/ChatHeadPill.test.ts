@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 
 import { initialState, StoreContext, type AppState, type Bot } from "@/state/store";
+import { BotViewSwitcher } from "./BotViewSwitcher";
 import { ChatHeadPill, type ChatHeadPrivacy } from "./ChatHeadPill";
 
 const bot = (threadId: string, title = "New thread"): Bot => ({
@@ -54,4 +55,30 @@ it("fades out and leaves the tab order while the bot panel is open, and comes ba
   expect(shut).toContain('data-chathead-pill-slot="shown"');
   expect(shut).not.toContain("inert");
   expect(shut).not.toContain("opacity-0");
+});
+
+it("collapses the covered bot pill slot inside BotViewSwitcher and suppresses its inner ring", () => {
+  const renderSwitcher = (settingsOpen: boolean) => renderToStaticMarkup(createElement(StoreContext.Provider,
+    { value: { state: { ...initialState, settingsOpen } as AppState, dispatch: vi.fn(), flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() } as never },
+    createElement(BotViewSwitcher, {
+      botId: "rooms",
+      view: "chat",
+      children: createElement(ChatHeadPill, { bot: bot("main"), avatar: { state: "idle", motion: "none", motionKey: 0, animated: false } as never, privacy: null, onToggle: vi.fn() }),
+    })));
+
+  const closed = renderSwitcher(false);
+  expect(closed).toContain("[&amp;_[data-chathead-pill]]:shadow-none");
+  expect(closed).toContain("[&amp;_[data-chathead-pill]]:ring-0");
+  expect(closed).toContain('data-chathead-pill-slot="shown"');
+
+  const open = renderSwitcher(true);
+  expect(open).toContain('data-chathead-pill-slot="covered"');
+  expect(open).toContain("[&amp;&gt;[data-chathead-pill-slot=&#x27;covered&#x27;]]:hidden");
+  expect(open).toContain("[&amp;:has([data-chathead-pill-slot=&#x27;covered&#x27;])]:p-1");
+
+  const standalone = renderToStaticMarkup(createElement(StoreContext.Provider,
+    { value: { state: initialState, dispatch: vi.fn(), flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() } as never },
+    createElement(BotViewSwitcher, { botId: "rooms", view: "ui-interface" })));
+  expect(standalone).toContain("gap-0 p-1");
+  expect(standalone).not.toContain("data-chathead-pill");
 });
