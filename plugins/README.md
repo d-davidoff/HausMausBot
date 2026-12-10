@@ -4,6 +4,11 @@ A UI plugin runs in a sandboxed frame. Declare the capabilities it needs in its
 manifest and use `window.mausbot` (or `getMausbotBridge()` from `plugins/sdk`).
 The host checks the installed manifest and the current family member's access.
 
+Every directory under `plugins/` with a `manifest.json` is built and packaged
+by `pnpm build:server`, including the Docker server image. Each plugin must
+provide `vite.config.ts` and build the entry path declared in its manifest;
+the build fails if either is missing.
+
 - `uses: ["state"]` provides per-member, per-bot state. `pluginState.list(prefix)`
   lists entries for the current plugin and scope.
 - `uses: ["shared-state"]` provides household state, isolated by plugin ID and

@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { shipAboutDocs } from "../server/self-help.ts";
 import { serverLocalePlugin } from "./server-locale-plugin.mjs";
+import { stageUiPlugins } from "./ui-plugins.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const server = join(root, "server");
@@ -131,13 +132,7 @@ await build({
   banner: NODE_REQUIRE,
 });
 
-for (const name of ["google-photos", "home-exercise"]) {
-  const plugin = join(root, "plugins", name);
-  const bundledPlugin = join(root, "dist-server", "plugins", name);
-  mkdirSync(join(bundledPlugin, "dist"), { recursive: true });
-  copyFileSync(join(plugin, "manifest.json"), join(bundledPlugin, "manifest.json"));
-  copyFileSync(join(plugin, "dist", "index.html"), join(bundledPlugin, "dist", "index.html"));
-}
+stageUiPlugins(join(outdir, "plugins"));
 
 // External MCP clients launch this as an independent stdio process, so release
 // users need no repository, TypeScript, pnpm or node_modules.
