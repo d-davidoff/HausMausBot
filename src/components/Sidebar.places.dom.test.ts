@@ -29,6 +29,7 @@ const { resetPlacesTogetherForTest } = await import("@/lib/places-together");
 const { resetPlaceRowsForTest } = await import("@/lib/place-rows");
 const { resetPlaceListForTest } = await import("@/lib/place-list");
 const { resetPlaceChatForTest } = await import("@/lib/place-chat");
+const mascotClock = await import("./mascot-clock");
 
 const MINI = "s9f3a61c2", NOW = Date.now();
 const bot = (id: string, extra: Partial<Bot> = {}): Bot => ({
@@ -119,6 +120,7 @@ afterEach(async () => {
 
 describe("with main listing no places, or one", () => {
   it.each([false, true])("the sidebar is drawn exactly as it was (advanced: %s)", async (advanced) => {
+    vi.spyOn(mascotClock, "mascotClock").mockReturnValue({ add: () => ({ wake: () => {}, remove: () => {} }), pending: () => 0 });
     mode.advanced = advanced;
     const before = await htmlOf(said());
     expect(before).not.toBe("");

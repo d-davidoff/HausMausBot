@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DATA_DIR } from "../config.ts";
 import { json, readBody } from "../harness/http.ts";
 import { createSchoolOnboardingHost } from "../host/school-onboarding.ts";
+import { closeMessageDb } from "../message-db.ts";
+import { closeThreadRows } from "../registry-dual.ts";
 import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
 import { Store } from "../store.ts";
 import { createSchoolOnboardingRoutes } from "./school-onboarding.ts";
@@ -30,6 +32,8 @@ beforeEach(() => {
 
 afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => new Promise((done) => server.close(done))));
+  closeThreadRows();
+  closeMessageDb();
   rmSync(DATA_DIR, { recursive: true, force: true });
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });

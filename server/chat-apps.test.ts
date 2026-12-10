@@ -1120,8 +1120,12 @@ describe("a live folder page", () => {
 
     it("is dropped when update_html replaces the page, when live is turned off, and when the bot loses the folder", async () => {
       vi.useFakeTimers({ toFake: ["Date"] });
-      let roots = ["/"];
-      const { apps, dash, row, show, folders } = await held({ liveRoots: () => roots });
+      let roots: string[] = [];
+      const { apps, base, dash, live, row, show, folders } = liveSetup({ liveRoots: () => roots, wake: async () => "started" });
+      roots = [base];
+      await show({ path: "dash", live: true });
+      live.mockReturnValue([{ threadId: THREAD, messageId: "m1" }]);
+      await apps.refreshLive();
       const holdIt = async (id: string) => {
         tooBig(dash);
         await apps.refreshLive();

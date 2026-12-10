@@ -7,6 +7,8 @@ import { widgetActions, widgetFields, type WidgetAction } from "../../shared/wid
 import { botFolder } from "../bot-folder.ts";
 import { createAgentCard } from "../chat-widgets.ts";
 import { DATA_DIR } from "../config.ts";
+import { closeMessageDb } from "../message-db.ts";
+import { closeThreadRows } from "../registry-dual.ts";
 import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
 import { Store } from "../store.ts";
 import { createSchoolOnboardingHost } from "./school-onboarding.ts";
@@ -27,12 +29,16 @@ const teamAdminAuth: RequestAuth = {
 
 const cleanupDirs: string[] = [];
 
-beforeEach(() => {
+function resetData() {
+  closeThreadRows();
+  closeMessageDb();
   rmSync(DATA_DIR, { recursive: true, force: true });
-});
+}
+
+beforeEach(resetData);
 
 afterEach(() => {
-  rmSync(DATA_DIR, { recursive: true, force: true });
+  resetData();
   for (const dir of cleanupDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -48,7 +54,7 @@ function setup(opts: {
   log?: (line: string) => void;
   generatePromptText?: Parameters<typeof createSchoolOnboardingHost>[0]["generatePromptText"];
 } = {}) {
-  rmSync(DATA_DIR, { recursive: true, force: true });
+  resetData();
   const dataDir = mkdtempSync(join(tmpdir(), "omb-school-host-"));
   cleanupDirs.push(dataDir);
   let enabled = opts.enabled ?? true;
