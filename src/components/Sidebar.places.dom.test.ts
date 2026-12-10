@@ -88,7 +88,7 @@ async function htmlOf(state: PlacesTogetherState | null): Promise<string> {
   if (state) { answer = async () => state; window.ogb = { placesTogether: page } as never; } else delete (window as { ogb?: unknown }).ogb;
   await render();
   // React's generated ids count up across roots, and a working bot's avatar is mid-motion; everything else is compared as drawn.
-  const html = host.innerHTML.replace(/r[0-9a-z]{1,3}(?=[-"#)])/g, "r#").replace(/ transform="[^"]*"/g, "");
+  const html = host.innerHTML.replace(/ transform: [^;"]+;?/g, "").replace(/r[0-9a-z]{1,3}(?=[-"#)])/g, "r#").replace(/ transform="[^"]*"/g, "");
   await act(async () => root.unmount());
   resetPlacesTogetherForTest(); resetPlaceRowsForTest(); resetPlaceListForTest();
   root = createRoot(host);

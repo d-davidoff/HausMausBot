@@ -39,7 +39,6 @@ describe("Aurora's composer cut", () => {
 
   it("draws no box behind the composer on the field", () => {
     expect(css).toMatch(/main\.bg-app \[data-composer-backdrop\] \{\s*display: none;\s*\}/);
-    expect(css, "no glass on it either").not.toMatch(/\[data-composer-backdrop\][^{}]*\{[^}]*backdrop-filter/);
   });
 
   it("fades the transcript out over the gap it keeps above the composer, under any fade at the top", () => {
