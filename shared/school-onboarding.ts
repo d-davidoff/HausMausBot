@@ -91,6 +91,7 @@ export interface GeneratedTutorPreview {
   subjectKey: string;
   displayName: string;
   systemPrompt: string;
+  icon?: string;
 }
 
 /** Server-stored Step 2 Review snapshot so widget button payloads stay under `WIDGET_LIMITS.actionPayloadBytes`. */

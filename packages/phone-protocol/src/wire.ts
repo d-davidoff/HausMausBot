@@ -331,6 +331,8 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   /** App-owned attachment served as this bot's custom profile image;
    * always present on the wire, null when the bot has none. */
   avatarUrl: string | null;
+  /** Lucide icon selected for this bot during setup, retained independently of its current avatar. */
+  lucideIcon?: string;
   /** Mascot, or the crop applied to avatarUrl. */
   avatarCrop?: BotAvatarCrop;
   /** Zoom of a custom image. Absent means 1, the unzoomed cover crop. */

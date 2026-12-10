@@ -89,6 +89,15 @@ describe("buildTutorGeneratorPrompt", () => {
 });
 
 describe("parseTutorGeneratorResponse", () => {
+  it("accepts one exact Lucide icon name and safely falls back for invalid values", () => {
+    for (const [value, expected] of [["Telescope", "Telescope"], ["telescope", "BookOpen"], ["book-a, atom", "BookOpen"], [null, "BookOpen"]] as const) {
+      const raw = JSON.stringify({ tutors: [{ subject: "Astronomy", display_name: "Stars", system_prompt: validPromptText("Astronomy"), icon: value }] });
+      const result = parseTutorGeneratorResponse(raw, ["Astronomy"]);
+      expect(result.ok).toBe(true);
+      if (result.ok) expect(result.tutors[0]?.icon).toBe(expected);
+    }
+  });
+
   it("parses raw JSON and markdown-fenced JSON responses matching requested subjects 1-to-1", () => {
     const raw = JSON.stringify({
       assumptions: ["Using general Bavarian Gymnasium grade 9 expectations."],

@@ -67,6 +67,7 @@ const persistedPendingReviewSchema = z.object({
       subjectKey: z.string().min(1),
       displayName: z.string().min(1),
       systemPrompt: z.string().min(1),
+      icon: z.string().optional(),
     }).strict(),
   ),
   usedFallback: z.boolean(),

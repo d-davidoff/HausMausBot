@@ -1,3 +1,7 @@
+import { lucideIconName } from "../../shared/lucide-icons.ts";
+import { renderLucideAvatar } from "./school-lucide-avatar.ts";
+import { botAvatarUrlFromStoredPath } from "../../shared/bot-avatar.ts";
+import { saveImage } from "../attachments.ts";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -415,8 +419,14 @@ export function createSchoolOnboardingHost(deps: SchoolOnboardingHostDeps) {
         soul: string;
         greeting: string;
         schoolStarter?: { subject: string };
+        icon?: string;
       }): SchoolAssistantRef => {
         const look = deps.freshLook?.(deps.store.bots);
+        let avatarUrl: string | null = null;
+        if (spec.icon) {
+          avatarUrl = botAvatarUrlFromStoredPath(saveImage(renderLucideAvatar(spec.icon), "image/png").path);
+          if (!avatarUrl) throw new Error("Could not save tutor avatar");
+        }
         const created = deps.store.createBot(
           {
             name: spec.name, title: spec.title, description: spec.description, soul: spec.soul,
@@ -429,7 +439,7 @@ export function createSchoolOnboardingHost(deps: SchoolOnboardingHostDeps) {
           {
             id: createdIds[nextId++],
             seedMessages: false,
-            settle: (bot) => Object.assign(bot, { approvalMode: "ask", autoApprove: false, computer: "off", composio: false }),
+            settle: (bot) => Object.assign(bot, { approvalMode: "ask", autoApprove: false, computer: "off", composio: false, ...(avatarUrl ? { avatarUrl, avatarCrop: "circle", lucideIcon: spec.icon } : {}) }),
           },
         );
         deps.store.appendMessage(created.threadId, {
@@ -453,6 +463,7 @@ export function createSchoolOnboardingHost(deps: SchoolOnboardingHostDeps) {
           soul: tutor.systemPrompt,
           greeting: serverLine(lang, "server.school.assistant.tutorGreeting", { name: tutor.displayName, subject: tutor.subject }),
           schoolStarter: { subject: tutor.subject },
+          icon: lucideIconName(tutor.icon),
         });
         retained.set(tutor.subjectKey, { ...ref, subject: tutor.subject, subjectKey: tutor.subjectKey });
       }

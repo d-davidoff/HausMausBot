@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { WIDGET_LIMITS, widgetFieldOptions } from "../../packages/phone-protocol/src/widget.ts";
+import { WIDGET_LIMITS, parseWidgetInput, widgetFieldOptions } from "../../packages/phone-protocol/src/widget.ts";
 import { widgetActions, widgetFields, type WidgetAction } from "../../shared/widget.ts";
 import { botFolder } from "../bot-folder.ts";
 import { createAgentCard } from "../chat-widgets.ts";
@@ -12,6 +12,9 @@ import { closeThreadRows } from "../registry-dual.ts";
 import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
 import { Store } from "../store.ts";
 import { createSchoolOnboardingHost } from "./school-onboarding.ts";
+import { renderLucideAvatar } from "./school-lucide-avatar.ts";
+import { buildStep2Card } from "./school-onboarding-cards.ts";
+import { defaultSchoolState } from "./school-onboarding-state.ts";
 
 const adminAuth: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
 const memberAuth: RequestAuth = {
@@ -145,6 +148,52 @@ function setup(opts: {
 }
 
 describe("school onboarding host", () => {
+  it("keeps a full school review inside the widget limit", () => {
+    const tutors = Array.from({ length: 20 }, (_, i) => ({
+      subject: `${i}${"s".repeat(78)}`, subjectKey: `${i}`,
+      displayName: `${i}${"n".repeat(58)}`, systemPrompt: "A helpful tutor for this subject.", icon: "PencilRuler",
+    }));
+    const applied = { country: "x".repeat(80), stateOrRegion: "x".repeat(80), schoolType: "x".repeat(80), schoolName: "x".repeat(120), language: "x".repeat(40), grade: "9", subjects: tutors.map((tutor) => tutor.subject) };
+    const review = { reviewId: "safe", mode: "setup" as const, applied, assumptions: Array(10).fill("a".repeat(240)) as string[], tutors, usedFallback: false, createdAt: 0 };
+    const { widget } = buildStep2Card(review, defaultSchoolState(), "en");
+    expect(JSON.stringify(widget).length).toBeLessThan(WIDGET_LIMITS.bytes);
+    expect(parseWidgetInput(widget)).toMatchObject({ ok: true });
+    const oldTutors = tutors.map((tutor, i) => ({ id: `old-${i}`, threadId: `thread-${i}`, name: tutor.displayName, subject: tutor.subject, subjectKey: `old-${i}` }));
+    const manage = buildStep2Card({ ...review, mode: "manage" }, { ...defaultSchoolState(), status: "completed", assistants: { tutors: oldTutors } }, "en").widget;
+    expect(JSON.stringify(manage).length).toBeLessThan(WIDGET_LIMITS.bytes);
+    expect(parseWidgetInput(manage)).toMatchObject({ ok: true });
+  });
+
+  it("stores each selected icon with the newly created tutor avatar", async () => {
+    const s = setup({ generatePromptText: async ({ prompt }) => prompt.includes("[SCHOOL_SETUP]")
+      ? JSON.stringify({ tutors: [
+          { subject: "Mathematik", display_name: "Math", system_prompt: "A helpful tutor for mathematics.", icon: "Calculator" },
+          { subject: "Chemie", display_name: "Chemistry", system_prompt: "A helpful tutor for chemistry.", icon: "FlaskConical" },
+          { subject: "Unknown", display_name: "Unknown", system_prompt: "A helpful tutor for this subject.", icon: "not-a-real-icon" },
+        ] })
+      : JSON.stringify({ school_types: ["School"], subjects: ["Mathematik", "Chemie", "Unknown"] }) });
+    const result = await s.review({ applied: { country: "Germany", subjects: ["Mathematik", "Chemie", "Unknown"] }, auth: adminAuth });
+    expect(result).toMatchObject({ ok: true });
+    if (!result || typeof result !== "object" || !("id" in result)) throw new Error("Review failed");
+    const review = s.host.state().pendingReview!;
+    expect(review.tutors.map((tutor) => tutor.icon)).toEqual(["Calculator", "FlaskConical", "BookOpen"]);
+    const widget = s.store.messagesFor(s.maus.threadId).find((message) => message.id === result.id)?.widget;
+    expect(JSON.stringify(widget)).not.toContain("png:");
+    const saved = await s.press(result.id, "school_apply");
+    expect(saved).toMatchObject({ kind: "handled" });
+    for (const tutor of s.host.state().assistants.tutors) {
+      const bot = s.store.bot(tutor.id)!;
+      expect(bot.avatarCrop).toBe("circle");
+      expect(bot.avatarUrl).toMatch(/^\/api\/attachments\/.*\.png$/);
+      const imagePath = join(DATA_DIR, "attachments", bot.avatarUrl!.split("/").at(-1)!);
+      expect(existsSync(imagePath)).toBe(true);
+      const icon = review.tutors.find((preview) => preview.subject === tutor.subject)?.icon;
+      expect(bot.lucideIcon).toBe(icon);
+      expect(new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" })).bot(tutor.id)?.lucideIcon).toBe(icon);
+      expect(readFileSync(imagePath)).toEqual(renderLucideAvatar(icon));
+    }
+  });
+
   it("persists initial not_started state and handles Do this later without creating bots", async () => {
     const s = setup();
     const initial = await s.host.statusView();
