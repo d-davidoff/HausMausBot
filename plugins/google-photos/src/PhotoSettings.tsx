@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ChevronRight, CircleCheck, Image } from "lucide-react";
 import { getMausbotBridge, openExternal } from "../../sdk/index.ts";
 import type { PhotoAlbum, PhotoFrameStatus, PhotoImport } from "../../../shared/dashboard-photos.ts";
 
@@ -301,7 +302,7 @@ export function PhotoSettings() {
     setStep(1);
     void connect();
   };
-  const openSetup = (next: 2 | 3) => {
+  const openSetup = (next: 1 | 2 | 3) => {
     setManaging(true);
     if (!usableConnection) {
       setStep(1);
@@ -324,7 +325,20 @@ export function PhotoSettings() {
   const canActivate = Boolean(previewCount || added);
   const active = Boolean(status?.albumId);
 
-  return <section aria-label="Photo Frame" className="space-y-3 p-1 text-sm">
+  return <section aria-label="Photo Frame" className="space-y-3 text-sm">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex min-w-0 items-center gap-3">
+        <span className="flex size-10 shrink-0 items-center justify-center"><Image size={24} aria-hidden="true" /></span>
+        <div className="min-w-0 space-y-1">
+          <p className="font-medium text-ink">Google Photos</p>
+          {usableConnection && <p className="flex items-center gap-1 text-xs text-success"><CircleCheck size={14} aria-hidden="true" />Connected</p>}
+          {status && !status.connected && <p className="text-xs text-ink-secondary">Not connected</p>}
+        </div>
+      </div>
+      {status?.available && status.canConfigure && !managing && !reconnectRequired && <button type="button" className="photo-manage" disabled={busy || loadingConfiguration} onClick={() => openSetup(usableConnection ? 2 : 1)}>
+        {usableConnection ? "Manage connection" : "Connect"}<ChevronRight size={16} aria-hidden="true" className="rtl:-scale-x-100" />
+      </button>}
+    </div>
     {alertMessage && <p role="alert" className="text-danger">{alertMessage}</p>}
     {notice && <p role="status" className="text-ink-secondary">{notice}</p>}
     {loadingConfiguration && <p role="status" className="flex items-center gap-2 text-ink-secondary"><span className="photo-spinner" aria-hidden="true" />Connecting to Google Photos…</p>}
@@ -339,18 +353,15 @@ export function PhotoSettings() {
         </p>
         <button type="button" className={button} disabled={busy} onClick={reconnect}>Reconnect Google Photos</button>
       </> : active ? <>
-        <p role="status">Photo Frame · On</p>
         <p className="text-ink-secondary">Album: {albums.find((item) => item.id === status.albumId)?.title ?? "Selected album"}</p>
         {configurationFailed && !loadingConfiguration ? <div className="space-y-2">
           <p>Couldn’t load Google Photos. Check your connection and try again.</p>
           <button type="button" className={primaryButton} disabled={busy} onClick={() => void loadConfiguration()}>Try again</button>
         </div> : <div className="flex flex-wrap gap-2">
           <button type="button" className={button} disabled={busy || loadingConfiguration} onClick={() => openSetup(3)}>Add photos</button>
-          <button type="button" className={button} disabled={busy || loadingConfiguration} onClick={() => openSetup(2)}>Manage</button>
         </div>}
       </> : <>
         <p className="text-ink-secondary">Show your favorite Google Photos on this screen.</p>
-        <button type="button" className={button} onClick={() => { setManaging(true); setStep(usableConnection ? 2 : 1); }}>Set up photo frame</button>
       </>}
     </div>}
     {status?.available && status.canConfigure && managing && <div className="space-y-4">

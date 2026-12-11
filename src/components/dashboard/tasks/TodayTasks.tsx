@@ -1,9 +1,10 @@
 import { useEffect } from "react";
-import { Check, Clock, ExternalLink, Loader2 } from "lucide-react";
+import { Check, ChevronRight, CircleCheck, Clock, ExternalLink, Loader2 } from "lucide-react";
 import { Select } from "@/components/Select";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
-import { dashboardSettingsAction, dashboardSettingsCard } from "../DashboardSettings";
+import { ServiceIcon } from "../../ServiceIcon";
+import { dashboardSettingsCard } from "../DashboardSettings";
 import type { DashboardWidgetProps } from "../widget";
 import { useTasksController } from "./useTasksController";
 
@@ -18,6 +19,20 @@ export function TodayTasks({ view = "presentation", onSetupChange }: Partial<Das
   const configuring = view === "configuration";
   return (
     <section aria-label={t("dashboard.tasks.title")} className={cn("flex min-h-0 flex-col", configuring ? dashboardSettingsCard : "gap-3 text-end")}>
+      {configuring && <h3 className="text-[17px] font-semibold text-ink">{t("dashboard.settings.tasks")}</h3>}
+      {configuring && <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-3">
+          <ServiceIcon card={{ slug: "googletasks", label: "Google Tasks", logo: null, domain: "tasks.google.com" }} className="size-10 shrink-0" />
+          <div className="min-w-0 space-y-1">
+            <p className="text-sm font-medium text-ink">Google Tasks</p>
+            {connected && !inventoryReconnect && readError?.code !== "reconnect_required" && readError?.code !== "not_connected" && <p className="flex items-center gap-1 text-xs text-success"><CircleCheck size={14} aria-hidden="true" />{t("connectors.card.connected")}</p>}
+            {connected === false && <p className="text-xs text-ink-secondary">{t("decider.status.notConnected")}</p>}
+          </div>
+        </div>
+        {!inventoryRefused && <button type="button" className="ui-button ui-button-md ui-button-ghost" onClick={openApps} aria-label={t("dashboard.settings.manageTasks")}>
+          {t(connected === false ? "connectors.action.connect" : "dashboard.settings.manageConnection")}<ChevronRight size={16} aria-hidden="true" className="rtl:-scale-x-100" />
+        </button>}
+      </div>}
       <header className="flex flex-wrap items-center justify-between gap-2">
         {view === "configuration" && accountChoices.length > 1 && (
           <Select
@@ -39,7 +54,7 @@ export function TodayTasks({ view = "presentation", onSetupChange }: Partial<Das
           </Select>
         )}
 
-        <h2 className={cn("min-w-0 truncate text-[17px] font-semibold text-ink", configuring ? "order-first" : "ms-auto")}>
+        {!configuring && <h2 className={cn("min-w-0 truncate text-[17px] font-semibold text-ink", configuring ? "order-first" : "ms-auto")}>
           <button
             type="button"
             className="inline-flex max-w-full items-center gap-2 rounded-sm outline-offset-4 hover:underline focus-visible:outline-2"
@@ -49,10 +64,9 @@ export function TodayTasks({ view = "presentation", onSetupChange }: Partial<Das
             <ExternalLink aria-hidden="true" size={16} className="shrink-0" />
             <span className="sr-only">{t("dashboard.tasks.openGoogleTasks")}</span>
           </button>
-        </h2>
+        </h2>}
       </header>
 
-      {view === "configuration" && snapshot && <p className="text-sm text-ink-secondary">{t("dashboard.tasks.connectedAccount", { name: accountChoices.find((entry) => entry.id === snapshot.accountId)?.label ?? "Google Tasks" })}</p>}
       {view === "presentation" && needsSetup && <p className="text-sm text-ink-secondary">{t("dashboard.tasks.configureHint")}</p>}
       {accountSaveError && <p role="alert">{t("dashboard.tasks.saveFailed")} <button className="ui-button ui-button-sm" onClick={retryRead}>{t("dashboard.retry")}</button></p>}
       {savingAccount && <p role="status">{t("dashboard.tasks.saving")}</p>}
@@ -131,14 +145,6 @@ export function TodayTasks({ view = "presentation", onSetupChange }: Partial<Das
         <p role="status" className="text-sm text-ink-secondary">
           {t("dashboard.tasks.loading")}
         </p>
-      )}
-
-      {configuring && !inventoryRefused && (
-        <div>
-          <button type="button" className={dashboardSettingsAction} onClick={openApps}>
-            {t("dashboard.settings.manageTasks")}
-          </button>
-        </div>
       )}
 
       {view === "presentation" && connected !== false && snapshot && !readError && visibleLists.length === 0 && (

@@ -85,7 +85,7 @@ export function PhotoFrameConfiguration({ botId, onShowFrame, inDashboardSetting
   </div>;
   return <div className="space-y-4">
     <section className={dashboardSettingsCard}>
-      <h3 className="text-[17px] font-semibold text-ink">Google Photos</h3>
+      <h3 className="text-[17px] font-semibold text-ink">{t("dashboard.settings.photos")}</h3>
       {controls}
     </section>
     {preview && <section className="space-y-2">

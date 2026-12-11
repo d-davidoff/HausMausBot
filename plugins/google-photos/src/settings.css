@@ -33,3 +33,15 @@ button:not(:disabled), select:not(:disabled) {
 @media (prefers-reduced-motion: reduce) {
   .photo-spinner { animation: none; }
 }
+
+.photo-manage {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2rem;
+  border-radius: 9999px;
+  padding: 0 0.75rem;
+}
+
+.photo-manage:not(:disabled):hover { background: var(--color-background-secondary); }
+.photo-manage:disabled { opacity: 0.5; }

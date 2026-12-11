@@ -130,7 +130,7 @@ it("shows a retry state instead of the create-album form when loading albums fai
   const { container: el } = mount(request);
   await flush();
 
-  const setupButton = [...el.querySelectorAll("button")].find((button) => button.textContent?.includes("Set up photo frame"));
+  const setupButton = [...el.querySelectorAll("button")].find((button) => button.textContent?.includes("Manage connection"));
   expect(setupButton).toBeTruthy();
   await act(async () => {
     setupButton!.click();
@@ -193,7 +193,7 @@ it("shows connection progress, then enables the photo controls", async () => {
   await flush();
   expect(el.textContent).not.toContain("Connecting to Google Photos…");
   expect([...el.querySelectorAll("button")].find((button) => button.textContent === "Add photos")?.disabled).toBe(false);
-  expect([...el.querySelectorAll("button")].find((button) => button.textContent === "Manage")?.disabled).toBe(false);
+  expect([...el.querySelectorAll("button")].find((button) => button.textContent === "Manage connection")?.disabled).toBe(false);
 });
 
 it("offers a retry when loading an active frame fails", async () => {
