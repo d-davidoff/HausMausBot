@@ -3,8 +3,10 @@ import type { CountdownSnapshot } from "../../../../shared/dashboard-countdowns"
 import { api } from "@/state/api";
 import { t } from "@/lib/i18n";
 import { useDashboardCalendar } from "../calendar/CalendarController";
+import { dashboardSettingsCard } from "../DashboardSettings";
 import type { DashboardWidgetProps, WidgetSetup } from "../widget";
 
+const COUNTDOWN_WINDOW_DAYS = 30;
 
 export function CountdownList({ view = "presentation", onSetupChange }: Partial<DashboardWidgetProps>) {
   const calendar = useDashboardCalendar();
@@ -26,7 +28,7 @@ export function CountdownList({ view = "presentation", onSetupChange }: Partial<
       pending = new AbortController();
       if (!background) setLoading(true);
       try {
-        const result = await api<CountdownSnapshot>(`/api/dashboard/countdowns?windowDays=30&timeZone=${encodeURIComponent(calendar.deviceZone)}`, { background, signal: pending.signal });
+        const result = await api<CountdownSnapshot>(`/api/dashboard/countdowns?windowDays=${COUNTDOWN_WINDOW_DAYS}&timeZone=${encodeURIComponent(calendar.deviceZone)}`, { background, signal: pending.signal });
         if (!active) return;
         setSnapshot(result);
         setFailed(false);
@@ -58,15 +60,39 @@ export function CountdownList({ view = "presentation", onSetupChange }: Partial<
     : snapshot?.calendars?.length === 0 ? "needs-setup" : snapshot ? "ready" : "checking";
   useEffect(() => { onSetupChange?.(status); }, [status, onSetupChange]);
   const retry = () => calendar.connection === "unavailable" ? calendar.retry() : setReload((value) => value + 1);
-  return <section aria-label={t("dashboard.countdown.title")} className="flex w-fit min-w-0 max-w-full flex-col gap-3">
-    {view === "configuration" && <>
-      <h2 className="truncate text-[17px] font-semibold text-ink">{t("dashboard.countdown.title")}</h2>
+  const content = calendar.saveError
+    ? <p role="alert">{t("dashboard.calendar.saveFailed")} <button className="ui-button ui-button-sm" onClick={calendar.retrySave}>{t("dashboard.retry")}</button></p>
+    : <CountdownContent timeZone={calendar.timeZone} snapshot={snapshot} loading={loading} failed={failed || calendar.connection === "unavailable"} connected={calendar.connection !== "needs-setup"} onRetry={retry} />;
+  if (view === "configuration") return <div className="space-y-4">
+    <section className={dashboardSettingsCard}>
+      <h3 className="text-[17px] font-semibold text-ink">{t("dashboard.settings.calendarSource")}</h3>
       <p className="text-sm text-ink-secondary">{t("dashboard.countdown.sourceHint")}</p>
-      {snapshot?.calendars && <p className="text-sm text-ink">{t("dashboard.countdown.source", { names: snapshot.calendars.map((entry) => entry.name).join(", ") || t("dashboard.calendar.none") })}</p>}
-      <p className="text-sm text-ink-secondary">{t("dashboard.countdown.window")}</p>
-    </>}
-    {calendar.saveError ? <p role="alert">{t("dashboard.calendar.saveFailed")} <button className="ui-button ui-button-sm" onClick={calendar.retrySave}>{t("dashboard.retry")}</button></p>
-      : <CountdownContent timeZone={calendar.timeZone} snapshot={snapshot} loading={loading} failed={failed || calendar.connection === "unavailable"} connected={calendar.connection !== "needs-setup"} onRetry={retry} />}
+      {snapshot?.calendars && (snapshot.calendars.length ? (
+        <ul aria-label={t("dashboard.settings.calendarSource")} className="flex flex-wrap gap-2">
+          {snapshot.calendars.map(({ id, name }) => {
+            const color = calendar.selection?.calendars.find((entry) => entry.id === id)?.color ?? "var(--color-accent)";
+            return <li key={id} className="ui-chip gap-1.5 text-ink" style={{ backgroundColor: `color-mix(in srgb, ${color} 16%, transparent)` }}>
+              <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: color }} />
+              <span className="truncate" title={name}>{name}</span>
+            </li>;
+          })}
+        </ul>
+      ) : <p className="text-sm text-ink-secondary">{t("dashboard.calendar.none")}</p>)}
+      <p className="text-sm text-ink-secondary">
+        {t("dashboard.countdown.window").split(/(\{marker\}|\{days\})/).map((part, index) => {
+          if (part === "{marker}") return <code key={index} className="ui-code-chip">#countdown</code>;
+          if (part === "{days}") return <strong key={index} className="font-semibold">{COUNTDOWN_WINDOW_DAYS}</strong>;
+          return part;
+        })}
+      </p>
+    </section>
+    <section className="space-y-2">
+      <h3 className="text-[17px] font-semibold text-ink">{t("publishedApps.card.preview")}</h3>
+      {content}
+    </section>
+  </div>;
+  return <section aria-label={t("dashboard.countdown.title")} className="flex w-fit min-w-0 max-w-full flex-col gap-3">
+    {content}
   </section>;
 }
 

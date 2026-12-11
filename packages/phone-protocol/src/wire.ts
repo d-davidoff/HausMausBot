@@ -35,6 +35,7 @@ import type { InboxItem, InboxTask } from "./inbox.ts";
 import type { BotLiveOverride, LiveCallRecord, LiveCallState, LiveCodexProgressFrame } from "./live-call-wire.ts";
 import type { TaskClosedBy, TaskCreation, TaskOpenedBy } from "./task-provenance.ts"; import type { RoomThreadCloser, RoomThreadOwner } from "./room-threads.ts";
 import type { CompanionEndpointsSnapshot } from "./responses.ts";
+import type { BotUiInterfaceFields } from "./ui-interface.ts";
 /** What a team bot's main chat is called, beside each person's own chats. */
 export const SHARED_CHAT_TITLE = "Shared chat";
 /** What a bot's main thread is called until a person names it: never its first message or a generated title. */
@@ -43,6 +44,7 @@ export const MAIN_THREAD_TITLE = "Main";
 export type { LiveCallRecord, LiveCallState, LiveCallStatus, LiveClient, LiveCodexProgressFrame, LiveElevenLabsSession, LiveElevenLabsTransport, LiveEndReason, LiveFishRelayCommand, LiveFishRelayEvent, LiveFishSessionToken, LiveFishTransport, LiveGeminiSession, LiveGeminiTransport, LiveHistoryLimits, LiveKeySource, LiveProvider, LiveSettings, LiveSpokenLine } from "./live-call-wire.ts";
 export type { ForkOrigin, TaskClosedBy, TaskOpenedBy, ThreadMachine } from "./task-provenance.ts"; export type { DefaultGroupKind, DepartmentCoordination, DepartmentCoordinationMode, DepartmentMetaSnapshot, DepartmentPerson } from "./departments.ts";
 export type { AuthPairResponse, AuthSessionResponse, BotCreateResponse, BotsResponse, BotUpdateResponse, CompanionE2EDescriptor, CompanionEndpointsSnapshot, InstancesResponse, LoopbackSessionResponse, PairedDevice, PairedSession, PairRequest, PairResponse, RoomCreateResponse, RoomTaskCreateResponse, RoomTaskUpdateResponse, RoomUpdateResponse, SearchHit, SearchResponse, SignedInSessionResponse, TaskResponse, WireComputerControl, WireInstance, WireMessagePage, WireModelOption } from "./responses.ts";
+export * from "./ui-interface.ts";
 
 /** Reasoning-effort levels, ascending: a union of what any engine accepts;
  * each driver declares the subset its CLI will take. */
@@ -254,52 +256,12 @@ export const CONNECTOR_SLUG_PATTERN = /^(?!__proto__$)[a-z0-9_][a-z0-9_-]{0,80}$
 /** Composio tool names are upper-snake, e.g. `GMAIL_SEND_EMAIL`, or `_1PASSWORD_GET_ITEM` for a `_`-led toolkit. */
 export const CONNECTOR_TOOL_NAME_PATTERN = /^(?:[A-Z][A-Z0-9_]{0,127}|_[A-Z0-9][A-Z0-9_]{0,126})$/;
 
-export const BUILTIN_UI_INTERFACE_LAYOUTS = ["dashboard", "cheat-sheet", "custom", "website"] as const;
-export const UI_INTERFACE_LAYOUTS = BUILTIN_UI_INTERFACE_LAYOUTS;
-export type BuiltinUiInterfaceLayout = (typeof BUILTIN_UI_INTERFACE_LAYOUTS)[number];
-export const UI_INTERFACE_PLUGIN_PREFIX = "plugin:";
-export const UI_PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
-export type UiInterfacePluginLayout = `plugin:${string}`;
-export type UiInterfaceAppLayout = `app:${string}:${string}:${string}`;
-export type UiInterfaceLayout = BuiltinUiInterfaceLayout | UiInterfacePluginLayout | UiInterfaceAppLayout;
-
-export function appLayoutId(botId: string, threadId: string, messageId: string): UiInterfaceAppLayout {
-  return `app:${botId}:${threadId}:${messageId}`;
-}
-
-export function parseAppLayout(value: unknown): { botId: string; threadId: string; messageId: string } | null {
-  if (typeof value !== "string") return null;
-  const match = /^app:([\w-]{1,128}):([\w-]{1,128}):([\w-]{1,128})$/.exec(value);
-  return match ? { botId: match[1]!, threadId: match[2]!, messageId: match[3]! } : null;
-}
-
-export function pluginLayoutId(pluginId: string): UiInterfacePluginLayout {
-  return `${UI_INTERFACE_PLUGIN_PREFIX}${pluginId}`;
-}
-
-export function parsePluginLayout(value: unknown): string | null {
-  if (typeof value !== "string" || !value.startsWith(UI_INTERFACE_PLUGIN_PREFIX)) return null;
-  const id = value.slice(UI_INTERFACE_PLUGIN_PREFIX.length);
-  return UI_PLUGIN_ID_PATTERN.test(id) ? id : null;
-}
-
-export function isUiInterfaceLayout(value: unknown): value is UiInterfaceLayout {
-  return typeof value === "string" && (
-    (BUILTIN_UI_INTERFACE_LAYOUTS as readonly string[]).includes(value) ||
-    parsePluginLayout(value) !== null || parseAppLayout(value) !== null
-  );
-}
-
 /** Fails closed: only an absent switch or a strict true allows the helper model; a hand-edited "false" or 0 reads as never. */
 export const helperModelAllowed = (bot: { helperModel?: unknown }): boolean => bot.helperModel === undefined || bot.helperModel === true;
 
 /** A bot as a client may see it. avatarUrl is always present (null when the
  * bot has none). */
-export interface WireBot extends DefaultBotFields, BotAccessFields {
-  /** The bot's selected native UI layout. An absent layout leaves the UI page disabled. */
-  uiInterfaceLayout?: UiInterfaceLayout;
-  /** Public website displayed in the bot interface. */
-  uiInterfaceWebsiteUrl?: string;
+export interface WireBot extends DefaultBotFields, BotAccessFields, BotUiInterfaceFields {
   waitingForTeammates?: boolean;
   id: string;
   /** The task selected in the UI; running turns keep their own thread id. */

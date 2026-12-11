@@ -37,7 +37,7 @@ describe("dashboard countdowns route", () => {
     expect(await get("America/New_York")).toBe("2027-01-15");
     expect(await get("Europe/Berlin")).toBe("2027-01-16");
     expect(reads).toHaveBeenCalledTimes(2);
-    prefs.save("local-owner", "account-1", ["primary"], "America/New_York");
+    prefs.save("local-owner", "account-1", ["primary"], { timeZone: "America/New_York" });
     expect(await get("Europe/Berlin")).toBe("2027-01-15");
   });
 

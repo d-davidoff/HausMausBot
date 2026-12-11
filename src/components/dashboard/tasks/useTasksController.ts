@@ -12,6 +12,7 @@ import {
   type DashboardTasksSnapshot,
 } from "../../../../shared/dashboard-tasks";
 import { openExternalLink } from "@/lib/app-links";
+import { openPluginsPanel } from "@/lib/plugins-link";
 import { connectorStatusMemory, preloadConnectedApps } from "@/lib/connected-apps";
 import { accountToReconnect, hasActiveConnection } from "@/lib/connector-status";
 import { useActiveLocale } from "@/lib/use-active-locale";
@@ -485,7 +486,7 @@ export function useTasksController() {
     void fetchTasks({ background: false });
   };
 
-  const openApps = () => dispatch({ type: "togglePlugins", open: true, surface: "apps" });
+  const openApps = () => openPluginsPanel(dispatch, { surface: "apps", search: "Google Tasks" });
   const openGoogleTasks = () => {
     void openExternalLink("https://calendar.google.com/calendar/u/0/r/tasks")
       .then(() => setExternalError(false))

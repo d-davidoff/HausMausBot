@@ -48,12 +48,15 @@ describe("dashboard calendar agenda", () => {
     expect(dashboardMidnight("2026-03-09", "America/New_York") - dashboardMidnight("2026-03-08", "America/New_York")).toBe(23 * 3_600_000);
   });
 
-  it("returns display fields with calendar colors over a four-day Berlin range without leaking private fields", async () => {
+  it.each([1, 3, 5] as const)("uses a %i-day Berlin range for provider reads and displayed events", async (daysToDisplay) => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-11-25T12:00:00Z"));
-    const read = vi.fn(async (_calendarIds: readonly string[], _from: number, _to: number) => [{ calendarId: "primary", events: [event()] }]);
+    const read = vi.fn(async (_calendarIds: readonly string[], _from: number, _to: number) => [{ calendarId: "primary", events: [
+      event(),
+      event({ id: "spanning", title: "Long event", end: Date.parse("2026-12-01T11:00:00Z") }),
+    ] }]);
     const prefs = openCalendarPreferencesStore();
-    prefs.save("local-owner", "account-1", ["primary", "team"]);
+    prefs.save("local-owner", "account-1", ["primary", "team"], daysToDisplay === 3 ? undefined : { daysToDisplay });
     let response: unknown;
     const handler = createDashboardCalendarRoute({ calendars: async () => ({
       accountId: "account-1", calendars: [
@@ -69,17 +72,20 @@ describe("dashboard calendar agenda", () => {
     expect(read).toHaveBeenCalledOnce();
     expect(read.mock.calls[0]![0]).toEqual(["primary", "team"]);
     expect(read.mock.calls[0]![1]).toBe(Date.parse("2026-11-24T23:00:00Z"));
-    expect(read.mock.calls[0]![2] - read.mock.calls[0]![1]).toBe(4 * 24 * 60 * 60 * 1000);
+    expect(read.mock.calls[0]![2] - read.mock.calls[0]![1]).toBe(daysToDisplay * 24 * 60 * 60 * 1000);
     expect(JSON.stringify(response)).not.toContain("private location");
     expect(JSON.stringify(response)).not.toContain("private notes");
-    expect(response).toMatchObject({ status: 200, body: [{ date: "2026-11-25", events: [{ title: "Event", color: "#0b8043" }] }] });
+    expect(response).toMatchObject({ status: 200, body: expect.arrayContaining([
+      { date: "2026-11-25", events: expect.arrayContaining([expect.objectContaining({ title: "Event", color: "#0b8043" })]) },
+    ]) });
+    expect((response as { body: unknown[] }).body).toHaveLength(daysToDisplay);
   });
 
   it("returns the calendar list and prunes unavailable selections when no calendar query is passed", async () => {
     const calendars = vi.fn(async () => ({ accountId: "account-1", calendars: [{ id: "primary", name: "me@example.test", primary: true }] }));
     const events = vi.fn(async (_calendarIds: readonly string[], _from: number, _to: number) => []);
     const prefs = openCalendarPreferencesStore();
-    prefs.save("local-owner", "account-1", ["primary", "removed"]);
+    prefs.save("local-owner", "account-1", ["primary", "removed"], { daysToDisplay: 5 });
     let response: unknown;
     await createDashboardCalendarRoute({ calendars, events, preferences: prefs })({
       path: "/api/dashboard/calendar-agenda", url: new URL("http://localhost/api/dashboard/calendar-agenda"), method: "GET", res: { setHeader: vi.fn() },
@@ -90,7 +96,7 @@ describe("dashboard calendar agenda", () => {
     expect(events).not.toHaveBeenCalled();
     expect(response).toEqual({
       status: 200,
-      body: { calendars: [{ id: "primary", name: "me@example.test", primary: true }], selectedCalendarIds: ["primary"], cacheScope: expect.stringMatching(/^[a-f0-9]{64}$/), timeZone: null },
+      body: { calendars: [{ id: "primary", name: "me@example.test", primary: true }], selectedCalendarIds: ["primary"], cacheScope: expect.stringMatching(/^[a-f0-9]{64}$/), timeZone: null, daysToDisplay: 5 },
     });
     expect(prefs.selected("local-owner", "account-1")).toEqual(["primary"]);
   });
@@ -125,7 +131,7 @@ describe("dashboard calendar agenda", () => {
       path: "/api/dashboard/calendar-agenda", url: new URL("http://localhost/api/dashboard/calendar-agenda"), method: "PUT",
       req: {}, res: { setHeader: vi.fn() },
       auth: { kind: "session", session: { id: "session-1", userId: "portal:grant-1", email: "owner@example.test", membershipAuthority: "portal" } },
-      readBody: async () => ({ calendarIds: ["family", "primary", "family"] }),
+      readBody: async () => ({ calendarIds: ["family", "primary", "family"], daysToDisplay: 5 }),
       json: ((_res: unknown, status: number, body: unknown) => { response = { status, body }; }) as RouteContext["json"],
     } as unknown as RouteContext);
 
@@ -136,7 +142,7 @@ describe("dashboard calendar agenda", () => {
       auth: { kind: "session", session: { id: "session-2", userId: "portal:grant-2", email: "owner@example.test", membershipAuthority: "portal" } },
       json: ((_res: unknown, status: number, body: unknown) => { response = { status, body }; }) as RouteContext["json"],
     } as unknown as RouteContext);
-    expect(response).toMatchObject({ status: 200, body: { selectedCalendarIds: ["family", "primary"] } });
+    expect(response).toMatchObject({ status: 200, body: { selectedCalendarIds: ["family", "primary"], daysToDisplay: 5 } });
 
     await handler({
       path: "/api/dashboard/calendar-agenda", url: new URL("http://localhost/api/dashboard/calendar-agenda"), method: "GET",
@@ -144,6 +150,18 @@ describe("dashboard calendar agenda", () => {
       auth: { kind: "session", session: { id: "session-3", userId: "portal:grant-3", email: "other@example.test", membershipAuthority: "portal" } },
       json: ((_res: unknown, status: number, body: unknown) => { response = { status, body }; }) as RouteContext["json"],
     } as unknown as RouteContext);
-    expect(response).toMatchObject({ status: 200, body: { selectedCalendarIds: [] } });
+    expect(response).toMatchObject({ status: 200, body: { selectedCalendarIds: [], daysToDisplay: 3 } });
+  });
+
+  it.each([0, 6, 2.5, "3"])("rejects an invalid display range of %j", async (daysToDisplay) => {
+    const calendars = vi.fn(async () => ({ accountId: "account-1", calendars: [] }));
+    const handler = createDashboardCalendarRoute({ calendars, events: async () => [], preferences: openCalendarPreferencesStore() });
+    const json = vi.fn();
+    await handler({
+      path: "/api/dashboard/calendar-agenda", method: "PUT", req: {}, res: { setHeader: vi.fn() },
+      auth: { kind: "loopback", scopes: ["admin"] }, readBody: async () => ({ calendarIds: [], daysToDisplay }), json,
+    } as unknown as RouteContext);
+    expect(json).toHaveBeenCalledWith(expect.anything(), 400, expect.anything());
+    expect(calendars).not.toHaveBeenCalled();
   });
 });

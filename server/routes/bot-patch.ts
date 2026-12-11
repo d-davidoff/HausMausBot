@@ -7,10 +7,11 @@ import { isBotLiveVoice } from "../../shared/live-call.ts";
 import { normalizeOutboundPolicy } from "../../shared/outbound.ts";
 import { sameModelSelection } from "../../shared/thread-model.ts";
 import { normalizePhoneApps } from "../../shared/phone-apps.ts";
+import { knownTimeZone } from "../../shared/time-zone.ts";
 import { parseToolScope, toolScopeWidens } from "../../shared/tool-scope.ts";
 import type { MemoryModelSelection } from "../../shared/memory-model.ts";
 import { parseToolsOff, TOOL_GROUPS } from "../../shared/tool-groups.ts";
-import { isMausColor, isUiInterfaceLayout, MAUS_COLOR_NAMES, type BotUpdateResponse, type WireBot, type WireGroup } from "../../shared/wire.ts";
+import { DASHBOARD_WIDGET_IDS, isMausColor, isUiInterfaceLayout, MAUS_COLOR_NAMES, type BotUpdateResponse, type WireBot, type WireGroup } from "../../shared/wire.ts";
 import { dropRemovedGrants, MAX_ALWAYS_ALLOW } from "../always-allow.ts";
 import { recoveryCapabilityError } from "../automatic-recovery.ts";
 import { checkBrowserProfileChange, settleBrowserChange } from "../bot-browser-profile.ts";
@@ -115,6 +116,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
     revokeInternalCapabilitiesForThread, runningTurnInstance, closeOpenApprovals, assertTeamComputerChangeIdle, forgetTemporaryBrowser,
   } = deps;
   const pinnedClientThread = pinnedClientThreadGuard(store);
+  const dashboardWidgetsSchema = z.partialRecord(z.enum(DASHBOARD_WIDGET_IDS), z.boolean()).optional();
   const liveOverrideSchema = z.discriminatedUnion("provider", [
     z.strictObject({ provider: z.literal("openai") }),
     z.strictObject({ provider: z.literal("fish"), fishAgentId: z.string().trim().regex(FISH_AGENT_ID).optional() }),
@@ -212,6 +214,13 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       }
       const patch: Record<string, unknown> = {};
       Object.assign(patch, profile.patch);
+      const dashboardWidgets = dashboardWidgetsSchema.safeParse(body.dashboardWidgets);
+      if (!dashboardWidgets.success) return json(res, 400, { error: "Dashboard widgets must use supported names and true or false values." });
+      if (body.dashboardClockTimeZone !== undefined) {
+        const zone = knownTimeZone(body.dashboardClockTimeZone);
+        if (body.dashboardClockTimeZone !== null && zone === null) return json(res, 400, { error: "Invalid clock time zone" });
+        patch.dashboardClockTimeZone = zone;
+      }
       if (body.uiInterfaceLayout !== undefined) {
         if (body.uiInterfaceLayout !== null && !isUiInterfaceLayout(body.uiInterfaceLayout)) {
           return json(res, 400, { error: "uiInterfaceLayout must be a supported layout or null" });
@@ -834,6 +843,9 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         return json(res, 409, { error: "Stop the bot and release browser control before changing its profile." });
       }
       const beforeVpsAlias = freshBrowserBot ? vpsSshAliasForBot(cfg, freshBrowserBot) : null;
+      if (dashboardWidgets.data !== undefined) {
+        patch.dashboardWidgets = { ...freshBrowserBot?.dashboardWidgets, ...dashboardWidgets.data };
+      }
       // Fires once the alias commits, so a later profile save that throws cannot strand the old tunnel and idle timer.
       let vpsSwitchNotified = false;
       const notifyVpsSwitch = (next: BotRecord | null | undefined) => {

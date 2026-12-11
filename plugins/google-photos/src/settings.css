@@ -6,3 +6,30 @@ html, body, #root {
 button:not(:disabled), select:not(:disabled) {
   cursor: pointer;
 }
+
+.photo-primary {
+  background: var(--color-background-inverse);
+  color: var(--color-text-inverse);
+  border-color: transparent;
+}
+
+.photo-primary:not(:disabled):hover {
+  background: color-mix(in srgb, var(--color-background-inverse) 85%, var(--color-background-primary));
+}
+
+.photo-spinner {
+  width: 1em;
+  height: 1em;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: photo-spin 0.8s linear infinite;
+}
+
+@keyframes photo-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .photo-spinner { animation: none; }
+}

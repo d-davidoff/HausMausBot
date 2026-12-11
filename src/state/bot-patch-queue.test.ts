@@ -37,6 +37,19 @@ describe("bot patch queue", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
+  it("saves rapid dashboard visibility edits together without resending unrelated widgets", async () => {
+    const before = bot({ dashboardWidgets: { photos: false } });
+    const send = vi.fn(async () => before);
+    const queue = createBotPatchQueue({ send, reconcile: async () => before, onAuthoritative: vi.fn(), onError: vi.fn() });
+    queue.enqueue(before.id, { dashboardWidgets: { agenda: false } }, before);
+    queue.enqueue(before.id, { dashboardWidgets: { tasks: false } }, before);
+    queue.enqueue(before.id, { dashboardWidgets: { agenda: true } }, before);
+    expect(queue.overlayFor(before.id).dashboardWidgets).toEqual({ agenda: true, tasks: false });
+    await queue.flush(before.id);
+    expect(send).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledWith(before.id, { dashboardWidgets: { agenda: true, tasks: false } }, expect.any(AbortSignal), before, false);
+  });
+
   it("starts approval, model and connector grant changes immediately instead of debouncing execution settings", async () => {
     const send = vi.fn(async () => bot());
     const queue = createBotPatchQueue({

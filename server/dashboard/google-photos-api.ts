@@ -218,6 +218,16 @@ export function createGooglePhotosApi(send = fetch) {
       const type = response.headers.get("content-type");
       return new Response(bytes, { headers: type ? { "content-type": type } : {} });
     },
+    async pickedThumbnail(token: string, photo: PickedPhoto) {
+      const response = await request(googleMediaUrl(photo.mediaFile.baseUrl, "=w128-h128"), { headers: { authorization: `Bearer ${token}` } });
+      const type = response.headers.get("content-type")?.split(";")[0]?.trim();
+      if (!type || !/^image\/(?:jpeg|png|webp|avif|gif)$/.test(type)) {
+        await response.body?.cancel();
+        throw new PhotoFrameError(502, "Google Photos returned an unsupported preview.");
+      }
+      const bytes = await boundedImage(response, 24 * 1024);
+      return `data:${type};base64,${Buffer.from(bytes).toString("base64")}`;
+    },
     async importPhoto(token: string, photo: PickedPhoto, albumId: string) {
       const source = await request(googleMediaUrl(photo.mediaFile.baseUrl, "=d"), { headers: { authorization: `Bearer ${token}` } });
       const bytes = await boundedImage(source, 24 * 1024 * 1024);

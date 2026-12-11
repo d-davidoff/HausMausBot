@@ -1,4 +1,4 @@
-import type { DashboardAgendaDay as AgendaDay, DashboardAgendaEvent as AgendaEvent } from "../../shared/dashboard-calendar.ts";
+import { DEFAULT_DASHBOARD_AGENDA_DAYS, type DashboardAgendaDay as AgendaDay, type DashboardAgendaEvent as AgendaEvent } from "../../shared/dashboard-calendar.ts";
 import type { CalendarEvent } from "../connected-reads.ts";
 
 import { addDashboardDays, dashboardDay } from "../../shared/dashboard-date.ts";
@@ -13,8 +13,9 @@ export function toAgenda(
   calendars: CalendarInput[],
   today: string,
   timeZone: string,
+  daysToDisplay = DEFAULT_DASHBOARD_AGENDA_DAYS,
 ): AgendaDay[] {
-  const windowEnd = addDashboardDays(today, 4);
+  const windowEnd = addDashboardDays(today, daysToDisplay);
   const days = new Map<string, AgendaDay>([
     [today, { date: today, events: [] }],
   ]);

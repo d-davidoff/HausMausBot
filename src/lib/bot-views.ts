@@ -34,3 +34,43 @@ export function withRememberedBotViews<State extends { botViews: BotViews }>(sta
   const botViews = readBotViews();
   return Object.keys(botViews).length === 0 ? state : { ...state, botViews };
 }
+
+export function withBotView(botViews: BotViews, botId: string, view: "chat" | "ui-interface"): BotViews {
+  if (view === "ui-interface") {
+    return botViews[botId] === "ui-interface" ? botViews : { ...botViews, [botId]: "ui-interface" };
+  }
+  if (!(botId in botViews)) return botViews;
+  const { [botId]: _cleared, ...rest } = botViews;
+  return rest;
+}
+
+export function botViewFor(
+  state: { botViews: BotViews },
+  botId: string,
+  bot: { uiInterfaceLayout?: unknown } | undefined,
+): "chat" | "ui-interface" {
+  return bot?.uiInterfaceLayout && state.botViews[botId] === "ui-interface" ? "ui-interface" : "chat";
+}
+
+export function reconcileBotViews<
+  State extends {
+    activeView: string;
+    selectedId: string;
+    botViews: BotViews;
+    bots: ReadonlyArray<{ id: string; uiInterfaceLayout?: unknown }>;
+  },
+>(state: State): Omit<State, "activeView"> & { activeView: State["activeView"] | "chat" } {
+  let botViews = state.botViews;
+  for (const bot of state.bots) {
+    if (!bot.uiInterfaceLayout && botViews[bot.id] === "ui-interface") {
+      botViews = withBotView(botViews, bot.id, "chat");
+    }
+  }
+  const activeView: State["activeView"] | "chat" = state.activeView === "ui-interface" &&
+    !state.bots.some((bot) => bot.id === state.selectedId && bot.uiInterfaceLayout)
+    ? "chat"
+    : state.activeView;
+  return botViews === state.botViews && activeView === state.activeView
+    ? state
+    : { ...state, activeView, botViews };
+}

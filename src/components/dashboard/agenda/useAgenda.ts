@@ -20,7 +20,7 @@ export function useAgenda() {
   const today = dashboardDay(new Date(), timeZone);
   const ids = calendar.selection?.selectedCalendarIds.join("\0") ?? "";
   const scope = calendar.selection?.cacheScope;
-  const key = ids ? JSON.stringify([scope ?? null, ids.split("\0").sort(), timeZone, today]) : "";
+  const key = ids ? JSON.stringify([scope ?? null, ids.split("\0").sort(), timeZone, today, calendar.selection?.daysToDisplay]) : "";
   const link = relayLink();
   const enabled = calendar.connection === "ready" && !calendar.saving && !calendar.saveError && Boolean(ids);
   const matches = (value: AgendaSnapshot | null) => value && key && value.key === key && value.link === link ? value : null;

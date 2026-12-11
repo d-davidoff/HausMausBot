@@ -4,6 +4,7 @@ import type { PhotoAlbum, PhotoFrameStatus, PhotoImport } from "../../../shared/
 
 type Link = { id: string; url: string; pollMs?: number };
 const button = "cursor-pointer disabled:cursor-not-allowed rounded-full border border-hairline px-3 py-1.5 text-sm font-medium hover:bg-inset focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-50";
+const primaryButton = `${button} photo-primary`;
 const field = "min-w-0 rounded-lg border border-hairline bg-card px-2 py-1.5 text-sm focus-visible:outline-2 focus-visible:outline-focus";
 
 async function request<T>(action: string, params: Record<string, unknown> = {}): Promise<T> {
@@ -26,7 +27,10 @@ export function PhotoSettings() {
   const [picker, setPicker] = useState<Link>();
   const [polling, setPolling] = useState(false);
   const [selection, setSelection] = useState<PhotoImport>();
+  const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const [loadingConfiguration, setLoadingConfiguration] = useState(true);
+  const [configurationFailed, setConfigurationFailed] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const albumTitle = albums.find((item) => item.id === album)?.title;
@@ -67,6 +71,7 @@ export function PhotoSettings() {
         effective = refreshed;
         setStatus(refreshed);
         if (refreshed.reconnectRequired) setAlbumsState("idle");
+        else setConfigurationFailed(true);
       }
     } else {
       setAlbums([]);
@@ -95,7 +100,7 @@ export function PhotoSettings() {
       setAlbum(pending.albumId);
       setPicker(pending.picker);
       setSelection(pending.selection);
-      setPolling(pending.selection?.stage === "picking" || pending.selection?.stage === "importing");
+      setPolling(pending.selection?.stage === "picking" || pending.selection?.stage === "importing" || (pending.selection?.stage === "ready" && pending.selection.photos.length > 0));
       if (pending.selection?.stage === "complete") {
         const preview = await request<{ photos: string[] }>("preview", { albumId: pending.albumId });
         setPreviewCount(preview.photos.length);
@@ -130,9 +135,36 @@ export function PhotoSettings() {
     }
   }
 
+  async function loadConfiguration() {
+    setLoadingConfiguration(true);
+    setConfigurationFailed(false);
+    await run(async () => {
+      try {
+        await load();
+      } catch (value) {
+        setConfigurationFailed(true);
+        throw value;
+      } finally {
+        setLoadingConfiguration(false);
+      }
+    });
+  }
+
   useEffect(() => {
-    void run(load);
+    void loadConfiguration();
   }, []);
+
+  const selectionId = selection?.id;
+  const photoCount = selection?.photos.length ?? 0;
+  useEffect(() => {
+    setThumbnails({});
+    if (!selectionId || !photoCount) return;
+    let stopped = false;
+    void request<{ photos: Array<{ id: string; url: string | null }> }>("thumbnails", { id: selectionId }).then((result) => {
+      if (!stopped) setThumbnails(Object.fromEntries(result.photos.filter((photo): photo is { id: string; url: string } => Boolean(photo.url)).map(({ id, url }) => [id, url])));
+    }).catch(() => {});
+    return () => { stopped = true; };
+  }, [selectionId, photoCount]);
 
   useEffect(() => {
     if (!auth || !polling) return;
@@ -167,8 +199,18 @@ export function PhotoSettings() {
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try {
-        const next = await request<PhotoImport>("selection", { id: picker.id });
+        let next = await request<PhotoImport>("selection", { id: picker.id });
         if (stopped) return;
+        if (next.stage === "ready" && next.photos.length > 0) {
+          setSelection(next);
+          setBusy(true);
+          try {
+            next = await request<PhotoImport>("import", { id: picker.id });
+          } finally {
+            if (!stopped) setBusy(false);
+          }
+          if (stopped) return;
+        }
         setSelection(next);
         if (next.stage === "picking" || next.stage === "importing") {
           timer = setTimeout(poll, next.pollMs ?? 3000);
@@ -177,7 +219,6 @@ export function PhotoSettings() {
         setPolling(false);
         if (next.stage === "complete") {
           const added = next.photos.filter(({ status }) => status === "added").length;
-          setNotice(`${added} ${added === 1 ? "photo" : "photos"} added to this album.`);
           if (added) {
             const preview = await request<{ photos: string[] }>("preview", { albumId: album });
             setPreviewCount(preview.photos.length);
@@ -286,7 +327,8 @@ export function PhotoSettings() {
   return <section aria-label="Photo Frame" className="space-y-3 p-1 text-sm">
     {alertMessage && <p role="alert" className="text-danger">{alertMessage}</p>}
     {notice && <p role="status" className="text-ink-secondary">{notice}</p>}
-    {!status && <button type="button" className={button} disabled={busy} onClick={() => void run(load)}>{busy ? "Loading…" : "Try again"}</button>}
+    {loadingConfiguration && <p role="status" className="flex items-center gap-2 text-ink-secondary"><span className="photo-spinner" aria-hidden="true" />Connecting to Google Photos…</p>}
+    {!status && !loadingConfiguration && <button type="button" className={primaryButton} disabled={busy} onClick={() => void loadConfiguration()}>Try again</button>}
     {status && !status.available && <p className="text-ink-secondary">The photo frame uses a separate Google connection from Connected Apps. Ask your server admin to set up Google sign-in for the photo frame.</p>}
     {status?.available && !status.canConfigure && <p className="text-ink-secondary">A bot editor can configure the photo frame.</p>}
     {status?.available && status.canConfigure && !managing && <div className="space-y-3">
@@ -299,10 +341,13 @@ export function PhotoSettings() {
       </> : active ? <>
         <p role="status">Photo Frame · On</p>
         <p className="text-ink-secondary">Album: {albums.find((item) => item.id === status.albumId)?.title ?? "Selected album"}</p>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className={button} disabled={busy} onClick={() => openSetup(3)}>Add photos</button>
-          <button type="button" className={button} disabled={busy} onClick={() => openSetup(2)}>Manage</button>
-        </div>
+        {configurationFailed && !loadingConfiguration ? <div className="space-y-2">
+          <p>Couldn’t load Google Photos. Check your connection and try again.</p>
+          <button type="button" className={primaryButton} disabled={busy} onClick={() => void loadConfiguration()}>Try again</button>
+        </div> : <div className="flex flex-wrap gap-2">
+          <button type="button" className={button} disabled={busy || loadingConfiguration} onClick={() => openSetup(3)}>Add photos</button>
+          <button type="button" className={button} disabled={busy || loadingConfiguration} onClick={() => openSetup(2)}>Manage</button>
+        </div>}
       </> : <>
         <p className="text-ink-secondary">Show your favorite Google Photos on this screen.</p>
         <button type="button" className={button} onClick={() => { setManaging(true); setStep(usableConnection ? 2 : 1); }}>Set up photo frame</button>
@@ -373,8 +418,8 @@ export function PhotoSettings() {
           </button>
           {step === 3 && album && usableConnection && !auth && <div className="space-y-3 pl-4">
             {!picker && <>
-              <p className="text-ink-secondary">Choose photos in Google Photos, then return here to add copies to {albumTitle ?? "your album"}.</p>
-              <button type="button" className={button} disabled={busy} onClick={() => void pick()}>Choose photos</button>
+              <p className="text-ink-secondary">Choose photos in Google Photos. Copies will be added to {albumTitle ?? "your album"} automatically; your originals stay in Google Photos. Copies may use Google account storage.</p>
+              <button type="button" className={primaryButton} disabled={busy} onClick={() => void pick()}>Choose photos</button>
             </>}
             {picker && (!selection || selection.stage === "picking") && <div className="space-y-2">
               <p role="status" className="text-ink-secondary">Choose photos in Google Photos, select Done, then return here.</p>
@@ -383,32 +428,36 @@ export function PhotoSettings() {
                 <button type="button" className={button} onClick={cancel}>Cancel</button>
               </div>
             </div>}
-            {selection?.stage === "ready" && <div className="space-y-2">
+            {selection?.stage === "ready" && !polling && <div className="space-y-2">
               {selection.photos.length > 0 ? <>
                 <p role="status">{selection.photos.length} {selection.photos.length === 1 ? "photo selected" : "photos selected"}. They haven’t been added to the album yet.</p>
-                <details><summary className="cursor-pointer">Selected photos</summary><ul className="list-inside list-disc text-ink-secondary">{selection.photos.map((photo) => <li key={photo.id}>{photo.name}</li>)}</ul></details>
                 <p className="text-ink-secondary">HausMaus adds copies; your originals stay in Google Photos. Copies may use Google account storage.</p>
-                <div className="flex flex-wrap gap-2"><button type="button" className={button} disabled={busy} onClick={() => void add()}>Add photos to album</button>
+                <div className="flex flex-wrap gap-2"><button type="button" className={primaryButton} disabled={busy} onClick={() => void add()}>Add photos to album</button>
                   <button type="button" className={button} disabled={busy} onClick={() => void pick()}>Choose different photos</button></div>
               </> : <><p role="status">No supported still photos were selected.</p><button type="button" className={button} disabled={busy} onClick={() => void pick()}>Choose photos again</button></>}
             </div>}
-            {running && (polling ? <p role="status" className="text-ink-secondary">Adding photos to Google Photos…</p> : <button type="button" className={button} onClick={() => setPolling(true)}>Check import</button>)}
+            {(running || (selection?.stage === "ready" && polling)) && (polling ? <p role="status" className="text-ink-secondary">Adding photos to the album. Please wait…</p> : <button type="button" className={button} onClick={() => setPolling(true)}>Check import</button>)}
+            {selection && selection.photos.length > 0 && <ul aria-label="Selected photos" className="flex flex-wrap gap-3">{selection.photos.map((photo) => <li key={photo.id} className="w-24 min-w-0 space-y-1">
+              {thumbnails[photo.id] && <img src={thumbnails[photo.id]} alt={photo.name} className="aspect-square w-full rounded-lg object-cover" />}
+              {!thumbnails[photo.id] && <span className="block break-all text-ink-secondary">{photo.name}</span>}
+              {selection.stage === "complete" && photo.status !== "added" && <span className="block text-ink-secondary">{photo.status === "unconfirmed" ? "Check the album before importing again" : "Needs retry"}</span>}
+            </li>)}</ul>}
             {selection?.stage === "complete" && <div className="space-y-2">
-              <ul className="list-inside list-disc text-ink-secondary">{selection.photos.map((photo) => <li key={photo.id}>{photo.name} — {photo.status === "added" ? "added" : photo.status === "unconfirmed" ? "check the album before importing again" : "needs retry"}</li>)}</ul>
-              {failed > 0 && <button type="button" className={button} disabled={busy} onClick={() => void add()}>Retry failed photos</button>}
+              <p role="status">{added} {added === 1 ? "photo" : "photos"} added to this album.{failed > 0 ? " Some photos need another try." : ""}</p>
+              {failed > 0 && <button type="button" className={primaryButton} disabled={busy} onClick={() => void add()}>Retry failed photos</button>}
               <button type="button" className={button} disabled={busy} onClick={() => void pick()}>Choose more photos</button>
             </div>}
             {canActivate && !running && selection?.stage !== "ready" && <div className="space-y-2">
               <p className="text-ink-secondary">Anyone who can see this screen can see these photos.</p>
-              {status.albumId === album ? <button type="button" className={button} onClick={finishSetup}>Done</button>
-                : <button type="button" className={button} disabled={busy} onClick={() => void save(album)}>Turn on photo frame</button>}
+              {status.albumId === album ? <button type="button" className={failed ? button : primaryButton} onClick={finishSetup}>Done</button>
+                : <button type="button" className={failed ? button : primaryButton} disabled={busy} onClick={() => void save(album)}>Turn on photo frame</button>}
             </div>}
           </div>}
         </li>
       </ol>
       {active && <div className="flex flex-wrap gap-2">
-        <button type="button" className={button} disabled={busy || running} onClick={closeSetup}>Close setup</button>
-        <button type="button" className={button} disabled={busy || running} onClick={() => void save(null)}>Turn off photo frame</button>
+        <button type="button" className={button} disabled={busy || running || (selection?.stage === "ready" && polling)} onClick={closeSetup}>Close setup</button>
+        <button type="button" className={button} disabled={busy || running || (selection?.stage === "ready" && polling)} onClick={() => void save(null)}>Turn off photo frame</button>
       </div>}
     </div>}
   </section>;

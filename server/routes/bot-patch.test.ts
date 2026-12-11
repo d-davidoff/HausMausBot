@@ -120,6 +120,31 @@ it("validates and persists a bot website address", async () => {
   expect(reloaded.bot(other.id)?.uiInterfaceWebsiteUrl).toBeUndefined();
 });
 
+it("persists widget visibility per dashboard and merges each change independently", async () => {
+  const { store, bot, patch } = fixture();
+  const other = store.createBot({ name: "Pepper" });
+  expect((await patch(bot.id, { dashboardWidgets: { agenda: false, photos: false } })).status).toBe(200);
+  expect((await patch(bot.id, { dashboardWidgets: { tasks: false } })).status).toBe(200);
+  expect((await patch(bot.id, { dashboardWidgets: { agenda: true } })).status).toBe(200);
+  expect((await patch(bot.id, { dashboardWidgets: { madeUp: false } })).status).toBe(400);
+  expect((await patch(bot.id, { dashboardWidgets: { clock: "false" } })).status).toBe(400);
+  const reloaded = new Store(() => sonnet);
+  expect(reloaded.bot(bot.id)?.dashboardWidgets).toEqual({ agenda: true, photos: false, tasks: false });
+  expect(reloaded.bot(other.id)?.dashboardWidgets).toBeUndefined();
+});
+
+it("saves a dashboard clock time zone per bot and can restore device time", async () => {
+  const { store, bot, patch } = fixture();
+  const other = store.createBot({ name: "Pepper" });
+  expect((await patch(bot.id, { dashboardClockTimeZone: "Pacific/Honolulu" })).status).toBe(200);
+  expect((await patch(bot.id, { dashboardClockTimeZone: "Pacific/Unknown" })).status).toBe(400);
+  const reloaded = new Store(() => sonnet);
+  expect(reloaded.bot(bot.id)?.dashboardClockTimeZone).toBe("Pacific/Honolulu");
+  expect(reloaded.bot(other.id)?.dashboardClockTimeZone).toBeUndefined();
+  expect((await patch(bot.id, { dashboardClockTimeZone: null })).status).toBe(200);
+  expect(new Store(() => sonnet).bot(bot.id)?.dashboardClockTimeZone).toBeNull();
+});
+
 describe("PATCH /api/bots/:id memory model", () => {
   it("saves a model from the bot's OpenRouter connection and restores Automatic on null", async () => {
     const memoryModel = { instanceId: "router", model: "vendor/memory" };

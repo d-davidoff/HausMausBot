@@ -63,6 +63,7 @@ vi.mock("./PostizCard", () => ({
   PostizCard: () => createElement("div", { "data-postiz-card": true }, "Postiz"),
 }));
 import { HOSTED_MCP_APPS } from "@/lib/hosted-mcp-apps";
+import { clearPluginsInitialSearch, openPluginsPanel } from "@/lib/plugins-link";
 import { APPS_PREVIEW_COUNT, PluginsPanel, USED_BY_AVATAR_SIZE, botsUsingService } from "./PluginsPanel";
 import { AppTile, AppTileView, type AppTileProps } from "./AppTile";
 import { connectedInventoryCopy } from "@/lib/connector-status";
@@ -111,6 +112,7 @@ const bot = (id: string, extra: Partial<Bot> = {}) => ({ id, name: id, hidden: f
 beforeEach(() => {
   vi.stubGlobal("window", {});
   fixture.surface = "apps";
+  clearPluginsInitialSearch();
   fixture.dispatch.mockReset();
   fixture.track.mockReset();
   fixture.effects = [];
@@ -126,6 +128,23 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Apps pop-up", () => {
+  it("opens on the app named by a contextual connection action and clears it on mount", () => {
+    openPluginsPanel(fixture.dispatch, { surface: "apps", search: "Google Tasks" });
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "togglePlugins", open: true, surface: "apps" });
+    fixture.overrides.set(CARDS, [
+      { ...card("googlecalendar"), label: "Google Calendar" },
+      { ...card("googletasks"), label: "Google Tasks" },
+    ]);
+    const { html } = render();
+    expect(html).toContain('value="Google Tasks"');
+    expect(html).toContain('data-app-tile="googletasks"');
+    expect(html).not.toContain('data-app-tile="googlecalendar"');
+    const cleanup = fixture.effects.find(({ deps }) => deps?.length === 0)!.effect();
+    if (typeof cleanup === "function") cleanup();
+    const reopened = render().html;
+    expect(reopened).toContain('data-app-tile="googlecalendar"');
+    expect(reopened).toContain('data-app-tile="googletasks"');
+  });
   it("connects each hosted app inside the apps grid without a Composio key or MCP detour", () => {
     fixture.overrides.set(CONFIGURED, false);
     const { html, nodes: tree } = render();

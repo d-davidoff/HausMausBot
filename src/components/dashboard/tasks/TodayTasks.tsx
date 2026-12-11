@@ -2,6 +2,8 @@ import { useEffect } from "react";
 import { Check, Clock, ExternalLink, Loader2 } from "lucide-react";
 import { Select } from "@/components/Select";
 import { t } from "@/lib/i18n";
+import { cn } from "@/lib/cn";
+import { dashboardSettingsAction, dashboardSettingsCard } from "../DashboardSettings";
 import type { DashboardWidgetProps } from "../widget";
 import { useTasksController } from "./useTasksController";
 
@@ -13,8 +15,9 @@ export function TodayTasks({ view = "presentation", onSetupChange }: Partial<Das
     handleToggleTask, setup,
   } = useTasksController();
   useEffect(() => { onSetupChange?.(setup); }, [setup, onSetupChange]);
+  const configuring = view === "configuration";
   return (
-    <section aria-label={t("dashboard.tasks.title")} className="flex min-h-0 flex-col gap-3 text-end">
+    <section aria-label={t("dashboard.tasks.title")} className={cn("flex min-h-0 flex-col", configuring ? dashboardSettingsCard : "gap-3 text-end")}>
       <header className="flex flex-wrap items-center justify-between gap-2">
         {view === "configuration" && accountChoices.length > 1 && (
           <Select
@@ -36,7 +39,7 @@ export function TodayTasks({ view = "presentation", onSetupChange }: Partial<Das
           </Select>
         )}
 
-        <h2 className="ms-auto min-w-0 truncate text-[17px] font-semibold text-ink">
+        <h2 className={cn("min-w-0 truncate text-[17px] font-semibold text-ink", configuring ? "order-first" : "ms-auto")}>
           <button
             type="button"
             className="inline-flex max-w-full items-center gap-2 rounded-sm outline-offset-4 hover:underline focus-visible:outline-2"
@@ -66,18 +69,13 @@ export function TodayTasks({ view = "presentation", onSetupChange }: Partial<Das
       )}
 
       {(connected === false || readError?.code === "not_connected" || readError?.code === "reconnect_required") && (
-        <div role="status" className="flex flex-col items-end gap-2 text-sm text-ink-secondary">
+        <div role="status" className={cn("flex flex-col gap-2 text-sm text-ink-secondary", configuring ? "items-start" : "items-end")}>
           <p>
             {inventoryReconnect || readError?.code === "reconnect_required"
               ? t("dashboard.tasks.reconnect")
               : t("dashboard.tasks.disconnected")}
           </p>
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            {view === "configuration" && !inventoryRefused && (
-              <button type="button" className="ui-button ui-button-md ui-button-pill" onClick={openApps}>
-                {t("dashboard.tasks.openApps")}
-              </button>
-            )}
+          <div className={cn("flex flex-wrap items-center gap-2", !configuring && "justify-end")}>
             <button
               type="button"
               className="ui-button ui-button-md ui-button-pill"
@@ -92,7 +90,7 @@ export function TodayTasks({ view = "presentation", onSetupChange }: Partial<Das
       {connected !== false &&
         readError &&
         (readError.code === "account_selection_required" || readError.code === "stale_account_selection") && (
-          <div role="status" className="flex flex-col items-end gap-2 text-sm text-ink-secondary">
+          <div role="status" className="text-sm text-ink-secondary">
             <p>{readError.message}</p>
           </div>
         )}
@@ -113,7 +111,7 @@ export function TodayTasks({ view = "presentation", onSetupChange }: Partial<Das
         readError.code !== "stale_account_selection" &&
         readError.code !== "connection_access_denied" &&
         readError.code !== "forbidden" && (
-          <div role={snapshot ? "status" : "alert"} className="flex flex-wrap items-center justify-end gap-2 text-sm text-ink-secondary">
+          <div role={snapshot ? "status" : "alert"} className={cn("flex flex-wrap items-center gap-2 text-sm text-ink-secondary", !configuring && "justify-end")}>
             <span>
               {snapshot
                 ? t("dashboard.tasks.stale")
@@ -133,6 +131,14 @@ export function TodayTasks({ view = "presentation", onSetupChange }: Partial<Das
         <p role="status" className="text-sm text-ink-secondary">
           {t("dashboard.tasks.loading")}
         </p>
+      )}
+
+      {configuring && !inventoryRefused && (
+        <div>
+          <button type="button" className={dashboardSettingsAction} onClick={openApps}>
+            {t("dashboard.settings.manageTasks")}
+          </button>
+        </div>
       )}
 
       {view === "presentation" && connected !== false && snapshot && !readError && visibleLists.length === 0 && (

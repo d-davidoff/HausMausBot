@@ -173,3 +173,97 @@ it("shows reconnect needed instead of Photo Frame · On when an active frame nee
   expect(el.textContent).not.toContain("Photo Frame · On");
   expect(request.mock.calls.some(([call]) => call.action === "albums")).toBe(false);
 });
+
+it("shows connection progress, then enables the photo controls", async () => {
+  let resolveAlbums!: (value: unknown) => void;
+  const albums = new Promise((resolve) => { resolveAlbums = resolve; });
+  const request = vi.fn(async (params: Record<string, unknown>) => {
+    switch (params.action) {
+      case "status": return { available: true, connected: true, canConfigure: true, albumId: "album-1" };
+      case "albums": return albums;
+      case "resume": return {};
+      default: return {};
+    }
+  });
+  const { container: el } = mount(request);
+  await flush();
+  expect(el.textContent).toContain("Connecting to Google Photos…");
+  expect([...el.querySelectorAll("button")].find((button) => button.textContent === "Add photos")?.disabled).toBe(true);
+  await act(async () => { resolveAlbums({ albums: [{ id: "album-1", title: "HausMaus" }] }); await Promise.resolve(); });
+  await flush();
+  expect(el.textContent).not.toContain("Connecting to Google Photos…");
+  expect([...el.querySelectorAll("button")].find((button) => button.textContent === "Add photos")?.disabled).toBe(false);
+  expect([...el.querySelectorAll("button")].find((button) => button.textContent === "Manage")?.disabled).toBe(false);
+});
+
+it("offers a retry when loading an active frame fails", async () => {
+  let fails = true;
+  const request = vi.fn(async (params: Record<string, unknown>) => {
+    switch (params.action) {
+      case "status": return { available: true, connected: true, canConfigure: true, albumId: "album-1" };
+      case "albums": if (fails) throw new Error("Google Photos is unavailable."); return { albums: [{ id: "album-1", title: "HausMaus" }] };
+      case "resume": return {};
+      default: return {};
+    }
+  });
+  const { container: el } = mount(request);
+  await flush();
+  expect(el.textContent).toContain("Couldn’t load Google Photos. Check your connection and try again.");
+  expect(el.textContent).not.toContain("Add photos");
+  fails = false;
+  await act(async () => { [...el.querySelectorAll("button")].find((button) => button.textContent === "Try again")!.click(); await Promise.resolve(); });
+  await flush();
+  expect(el.textContent).not.toContain("Couldn’t load Google Photos");
+  expect([...el.querySelectorAll("button")].find((button) => button.textContent === "Add photos")?.disabled).toBe(false);
+});
+
+it("automatically adds a resumed selection and reports completion", async () => {
+  vi.useFakeTimers();
+  const photo = { id: "photo-1", name: "photo.jpg", status: "pending" };
+  const ready = { id: "picker-1", stage: "ready", photos: [photo] };
+  let importing = false;
+  const request = vi.fn(async (params: Record<string, unknown>) => {
+    switch (params.action) {
+      case "status": return { available: true, connected: true, canConfigure: true, albumId: "album-1" };
+      case "albums": return { albums: [{ id: "album-1", title: "HausMaus" }] };
+      case "resume": return { picker: { id: "picker-1", url: "https://example.com", pollMs: 10 }, albumId: "album-1", selection: ready };
+      case "selection": return importing ? { ...ready, stage: "complete", photos: [{ ...photo, status: "added" }] } : ready;
+      case "thumbnails": return { photos: [{ id: "photo-1", url: "data:image/png;base64,cGhvdG8=" }] };
+      case "import": importing = true; return { ...ready, stage: "importing" };
+      case "preview": return { photos: ["photo-1"] };
+      default: return {};
+    }
+  });
+  const { container: el } = mount(request);
+  await flush();
+  expect(el.textContent).toContain("Adding photos to the album");
+  expect(el.querySelector('img[alt="photo.jpg"]')?.getAttribute("src")).toBe("data:image/png;base64,cGhvdG8=");
+  expect([...el.querySelectorAll("button")].find((button) => button.textContent === "Close setup")?.disabled).toBe(true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+  expect(request.mock.calls.filter(([call]) => call.action === "import")).toHaveLength(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+  expect(el.textContent).toContain("1 photo added to this album.");
+  expect(el.textContent).not.toContain("photo.jpg");
+  expect([...el.querySelectorAll("button")].find((button) => button.textContent === "Done")?.className).toContain("photo-primary");
+});
+
+it("offers a manual retry if automatic import fails to start", async () => {
+  vi.useFakeTimers();
+  const ready = { id: "picker-1", stage: "ready", photos: [{ id: "photo-1", name: "photo.jpg", status: "pending" }] };
+  const request = vi.fn(async (params: Record<string, unknown>) => {
+    switch (params.action) {
+      case "status": return { available: true, connected: true, canConfigure: true, albumId: "album-1" };
+      case "albums": return { albums: [{ id: "album-1", title: "HausMaus" }] };
+      case "resume": return { picker: { id: "picker-1", url: "https://example.com", pollMs: 10 }, albumId: "album-1", selection: ready };
+      case "selection": return ready;
+      case "import": throw new Error("Couldn’t start adding photos.");
+      default: return {};
+    }
+  });
+  const { container: el } = mount(request);
+  await flush();
+  await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+  expect(el.textContent).toContain("Couldn’t start adding photos.");
+  expect(el.textContent).toContain("They haven’t been added to the album yet.");
+  expect(el.textContent).toContain("Add photos to album");
+});

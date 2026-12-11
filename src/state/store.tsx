@@ -61,14 +61,14 @@ import { dismissResponse, skillAnswerResponse, skillDecisionFields, type SkillDe
 import { forgetLiveTurns, noteRuntimeTurn, sendStop } from "@/lib/stop-turn";
 import { readLastConversation, rememberConversation } from "@/lib/last-conversation";
 import { readLastBotSection, rememberBotSection } from "@/lib/last-bot-section";
-import { rememberBotViews, withRememberedBotViews, type BotViews } from "@/lib/bot-views";
+import { botViewFor, reconcileBotViews, rememberBotViews, withBotView, withRememberedBotViews, type BotViews } from "@/lib/bot-views";
 import { showNotification } from "@/lib/notify";
 import { randomUuid } from "@/lib/random-uuid";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { speechOwner, spokenReplyStream } from "@/lib/spoken-reply-stream";
 import { t } from "@/lib/i18n";
 export { formatTime } from "@/lib/clock-time";
-import { createBotPatchQueue, flushWhenLeaving, keepaliveFits, type BotUpdatePatch } from "./bot-patch-queue"; import { createNewTaskOnce } from "./new-task-once"; import { createNewChat, reduceNewChat, type NewChatAction, type NewChat } from "./new-chat";
+import { createBotPatchQueue, flushWhenLeaving, keepaliveFits, mergeBotPatch, type BotUpdatePatch } from "./bot-patch-queue"; import { createNewTaskOnce } from "./new-task-once"; import { createNewChat, reduceNewChat, type NewChatAction, type NewChat } from "./new-chat";
 import { liveCallFromFrame, nextLiveCallLookup } from "./live-call";
 import { isNoAiRefusal, useChatErrorClear } from "./chat-error";
 import { openLiveEvents, placeFrames, publishLiveFrame, publishMissedFrames, withoutScreenPixels } from "@/lib/live-events"; import { keptPlaceBots } from "@/lib/place-chat";
@@ -277,7 +277,7 @@ export interface TaskUsage {
   context?: { tokens: number; window?: number };
 }
 
-export interface Bot extends DefaultBotFields, Pick<WireBot, "uiInterfaceLayout" | "uiInterfaceWebsiteUrl" | "mascotFaceColor" | "mascotBodyColor" | "mascotMaterial" | "access" | "yourAccess" | "onlyPeopleAdded" | "departmentShared" | "departmentPlusPeople" | "voicePlaybackRate" | "liveOverride" | "newThreadModel"> {
+export interface Bot extends DefaultBotFields, Pick<WireBot, "uiInterfaceLayout" | "uiInterfaceWebsiteUrl" | "dashboardWidgets" | "dashboardClockTimeZone" | "mascotFaceColor" | "mascotBodyColor" | "mascotMaterial" | "access" | "yourAccess" | "onlyPeopleAdded" | "departmentShared" | "departmentPlusPeople" | "voicePlaybackRate" | "liveOverride" | "newThreadModel"> {
   toolScope?: ToolScope;
   waitingForTeammates?: boolean;
   id: string;
@@ -867,39 +867,9 @@ function dismissOnboardingCard(state: AppState, botId: string): AppState {
 
 export const CLOUD_LINK_SETTINGS = { type: "toggleAppSettings", open: true, section: "cloudAccount", cloudLink: true } as const satisfies Action;
 
-function withBotView(botViews: AppState["botViews"], botId: string, view: "chat" | "ui-interface"): AppState["botViews"] {
-  if (view === "ui-interface") {
-    return botViews[botId] === "ui-interface" ? botViews : { ...botViews, [botId]: "ui-interface" };
-  }
-  if (!(botId in botViews)) return botViews;
-  const { [botId]: _cleared, ...rest } = botViews;
-  return rest;
-}
-
-function botViewFor(
-  state: Pick<AppState, "botViews">,
-  botId: string,
-  bot: Pick<Bot, "uiInterfaceLayout"> | undefined,
-): "chat" | "ui-interface" {
-  return bot?.uiInterfaceLayout && state.botViews[botId] === "ui-interface" ? "ui-interface" : "chat";
-}
-
 export function reducer(state: AppState, action: Action): AppState {
   if (olderThanHeld(state, action)) return state;
-  const next = capHeldInBackground(reduceApp(state, action), action);
-  let botViews = next.botViews;
-  for (const bot of next.bots) {
-    if (!bot.uiInterfaceLayout && botViews[bot.id] === "ui-interface") {
-      botViews = withBotView(botViews, bot.id, "chat");
-    }
-  }
-  const activeView = next.activeView === "ui-interface" &&
-    !next.bots.some((bot) => bot.id === next.selectedId && bot.uiInterfaceLayout)
-    ? "chat"
-    : next.activeView;
-  return botViews === next.botViews && activeView === next.activeView
-    ? next
-    : { ...next, activeView, botViews };
+  return reconcileBotViews(capHeldInBackground(reduceApp(state, action), action));
 }
 function reduceApp(state: AppState, action: Action): AppState {
   const [newChatState, newChatOnly] = reduceNewChat(state, action); if (newChatOnly) return newChatState; state = newChatState;
@@ -1643,7 +1613,7 @@ function reduceApp(state: AppState, action: Action): AppState {
       else if (connectorTools !== undefined) botPatch.connectorTools = connectorTools;
       if (connectorScopes === null) botPatch.connectorScopes = undefined;
       else if (connectorScopes !== undefined) botPatch.connectorScopes = connectorScopes;
-      return updateBot(next, action.botId, (b) => ({ ...b, ...botPatch }));
+      return updateBot(next, action.botId, (b) => mergeBotPatch(b, botPatch));
     }
     case "threadActive": {
       const bot = state.bots.find((b) => b.threadId === action.threadId);
@@ -2147,7 +2117,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           persistBotUpdate(botId, patch, signal, api, desktopApprovalBridge(), currentBot, leaving),
         reconcile: (botId, signal) => readOneBot(botId, MESSAGE_PAGE_SIZE, signal),
         onAuthoritative: (bot, optimisticOverlay) => {
-          rawDispatch({ type: "botPatched", bot: withTaskWrites({ ...bot, ...optimisticOverlay }) });
+          rawDispatch({ type: "botPatched", bot: withTaskWrites(mergeBotPatch(bot, optimisticOverlay)) });
         },
         onError: (error) => {
           rawDispatch({ type: "error", message: error.message });
@@ -2176,7 +2146,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       showError(error);
       void api<SavedSnapshot>("/api/bots?messages=0").then((snapshot) => {
         const saved = savedStateAction(owner, snapshot);
-        if (saved?.type === "botPatched") rawDispatch({ ...saved, bot: withTaskWrites({ ...saved.bot, ...botPatchQueue.overlayFor(saved.bot.id) }) });
+        if (saved?.type === "botPatched") rawDispatch({ ...saved, bot: withTaskWrites(mergeBotPatch(saved.bot, botPatchQueue.overlayFor(saved.bot.id))) });
         else if (saved) rawDispatch(saved);
       }).catch(() => {});
     };
@@ -3158,7 +3128,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             else if (newest > open.covers || reason !== open.reason) readsInFlight.set(read, { covers: Math.max(newest, open.covers), again: true, reason });
           });
           if (frame.tasksPartial && serverUnread && !bot.unread) bot.unread = unreadBeyondFrame(stateRef.current.bots.find((known) => known.id === bot.id), bot);
-          rawDispatch({ type: "botPatched", bot: withTaskWrites({ ...bot, ...botPatchQueue.overlayFor(bot.id) }), ...(frame.tasksPartial ? { tasksPartial: true as const } : {}) });
+          rawDispatch({ type: "botPatched", bot: withTaskWrites(mergeBotPatch(bot, botPatchQueue.overlayFor(bot.id))), ...(frame.tasksPartial ? { tasksPartial: true as const } : {}) });
           break;
         }
         case "group": {

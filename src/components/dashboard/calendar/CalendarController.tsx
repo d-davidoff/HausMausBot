@@ -1,12 +1,20 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import type { DashboardCalendarChoice } from "../../../../shared/dashboard-calendar";
+import { DEFAULT_DASHBOARD_AGENDA_DAYS, type DashboardAgendaDays, type DashboardCalendarChoice } from "../../../../shared/dashboard-calendar";
 import { preloadConnectedApps } from "@/lib/connected-apps";
 import { hasActiveConnection } from "@/lib/connector-status";
 import { api } from "@/state/api";
 import { useStoreSelector } from "@/state/store-select";
 import type { WidgetSetup } from "../widget";
 
-type CalendarSelection = { calendars: DashboardCalendarChoice[]; selectedCalendarIds: string[]; cacheScope?: string; timeZone?: string | null };
+type CalendarSelection = {
+  calendars: DashboardCalendarChoice[];
+  selectedCalendarIds: string[];
+  cacheScope?: string;
+  timeZone?: string | null;
+  daysToDisplay?: DashboardAgendaDays;
+};
+
+const initialDraft = { calendarIds: [] as string[], timeZone: null as string | null, daysToDisplay: DEFAULT_DASHBOARD_AGENDA_DAYS };
 
 function useCalendarController() {
   const pluginsOpen = useStoreSelector((state) => state.pluginsOpen);
@@ -18,14 +26,13 @@ function useCalendarController() {
     return () => { document.removeEventListener("visibilitychange", update); window.removeEventListener("focus", update); };
   }, []);
   const [selection, setSelection] = useState<CalendarSelection | null>(null);
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [draft, setDraft] = useState(initialDraft);
+  const latestDraft = useRef(initialDraft);
   const [connection, setConnection] = useState<WidgetSetup>("checking");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(false);
   const [revision, setRevision] = useState(0);
   const [reload, setReload] = useState(0);
-  const draft = useRef<string[]>([]);
-  const zoneDraft = useRef<string | null>(null);
   const generation = useRef(0);
   const saveRevision = useRef(0);
   const queue = useRef(Promise.resolve());
@@ -35,8 +42,8 @@ function useCalendarController() {
     const controller = new AbortController();
     setConnection("checking");
     setSelection(null);
-    setSelectedIds([]);
-    draft.current = [];
+    setDraft(initialDraft);
+    latestDraft.current = initialDraft;
     setSaving(false);
     setSaveError(false);
     void (async () => {
@@ -54,9 +61,13 @@ function useCalendarController() {
         const result = await api<CalendarSelection>("/api/dashboard/calendar-agenda", { signal: controller.signal });
         if (controller.signal.aborted) return;
         setSelection(result);
-        draft.current = result.selectedCalendarIds;
-        zoneDraft.current = result.timeZone ?? null;
-        setSelectedIds(result.selectedCalendarIds);
+        const next = {
+          calendarIds: result.selectedCalendarIds,
+          timeZone: result.timeZone ?? null,
+          daysToDisplay: result.daysToDisplay ?? DEFAULT_DASHBOARD_AGENDA_DAYS,
+        };
+        latestDraft.current = next;
+        setDraft(next);
         setConnection("ready");
         setRevision((value) => value + 1);
       } catch {
@@ -69,18 +80,24 @@ function useCalendarController() {
     };
   }, [pluginsOpen, reload]);
 
-  const persist = (next: string[]) => {
+  const persist = (next: typeof initialDraft) => {
     const epoch = generation.current;
     const version = ++saveRevision.current;
-    const timeZone = zoneDraft.current;
+    latestDraft.current = next;
+    setDraft(next);
     setSaving(true);
     setSaveError(false);
     queue.current = queue.current.then(async () => {
       if (generation.current !== epoch) return;
       try {
-        await api("/api/dashboard/calendar-agenda", { method: "PUT", body: JSON.stringify({ calendarIds: next, timeZone }) });
+        await api("/api/dashboard/calendar-agenda", { method: "PUT", body: JSON.stringify(next) });
         if (generation.current !== epoch || saveRevision.current !== version) return;
-        setSelection((current) => current && { ...current, selectedCalendarIds: next, timeZone });
+        setSelection((current) => current && {
+          ...current,
+          selectedCalendarIds: next.calendarIds,
+          timeZone: next.timeZone,
+          daysToDisplay: next.daysToDisplay,
+        });
         setRevision((value) => value + 1);
       } catch {
         if (generation.current === epoch && saveRevision.current === version) setSaveError(true);
@@ -90,20 +107,20 @@ function useCalendarController() {
     });
   };
   const toggle = (id: string) => {
-    const next = draft.current.includes(id) ? draft.current.filter((value) => value !== id) : [...draft.current, id];
-    draft.current = next;
-    setSelectedIds(next);
-    persist(next);
+    const { calendarIds } = latestDraft.current;
+    const next = calendarIds.includes(id) ? calendarIds.filter((value) => value !== id) : [...calendarIds, id];
+    persist({ ...latestDraft.current, calendarIds: next });
   };
-  const setTimeZone = (timeZone: string | null) => {
-    zoneDraft.current = timeZone;
-    persist(draft.current);
-  };
+  const setTimeZone = (timeZone: string | null) => persist({ ...latestDraft.current, timeZone });
+  const setDaysToDisplay = (daysToDisplay: DashboardAgendaDays) => persist({ ...latestDraft.current, daysToDisplay });
   const setup: WidgetSetup = connection !== "ready" ? connection
     : saving ? "checking" : saveError ? "unavailable"
     : selection?.selectedCalendarIds.length ? "ready" : "needs-setup";
-  return { selection, selectedIds, connection, setup, saving, saveError, revision, toggle, setTimeZone, deviceZone, timeZone: selection?.timeZone ?? deviceZone,
-    retrySave: () => persist(draft.current), retry: () => setReload((value) => value + 1) };
+  return {
+    selection, selectedIds: draft.calendarIds, daysToDisplay: draft.daysToDisplay,
+    connection, setup, saving, saveError, revision, toggle, setTimeZone, setDaysToDisplay, deviceZone, timeZone: selection?.timeZone ?? deviceZone,
+    retrySave: () => persist(latestDraft.current), retry: () => setReload((value) => value + 1),
+  };
 }
 
 const CalendarContext = createContext<ReturnType<typeof useCalendarController> | null>(null);

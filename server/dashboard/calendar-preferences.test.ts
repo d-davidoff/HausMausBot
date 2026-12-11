@@ -16,7 +16,7 @@ it("persists ordered selections atomically per user and connected account with o
   directories.push(directory);
   const path = join(directory, "dashboard-preferences.json");
   const store = openCalendarPreferencesStore(path);
-  store.save("user-1", "account-1", ["family", "holidays", "family"], "America/New_York");
+  store.save("user-1", "account-1", ["family", "holidays", "family"], { timeZone: "America/New_York", daysToDisplay: 5 });
   store.save("user-1", "account-2", ["work"]);
   store.save("user-2", "account-1", ["school"]);
 
@@ -27,13 +27,18 @@ it("persists ordered selections atomically per user and connected account with o
   const reopened = openCalendarPreferencesStore(path);
   expect(reopened.selected("user-1", "account-1")).toEqual(["family", "holidays"]);
   expect(reopened.timeZone("user-1", "account-1")).toBe("America/New_York");
+  expect(reopened.daysToDisplay("user-1", "account-1")).toBe(5);
+  expect(reopened.daysToDisplay("user-1", "account-2")).toBe(3);
+  expect(reopened.daysToDisplay("user-2", "account-1")).toBe(3);
   expect(reopened.timeZone("user-2", "account-1")).toBeNull();
   reopened.save("user-1", "account-1", ["family"]);
   expect(openCalendarPreferencesStore(path).timeZone("user-1", "account-1")).toBe("America/New_York");
-  reopened.save("user-1", "account-1", ["family"], null);
+  reopened.save("user-1", "account-1", ["family"], { timeZone: null });
   expect(openCalendarPreferencesStore(path).timeZone("user-1", "account-1")).toBeNull();
   expect(reopened.selected("user-1", "account-2")).toEqual(["work"]);
   expect(reopened.selected("user-2", "account-1")).toEqual(["school"]);
   reopened.save("user-1", "account-1", []);
-  expect(openCalendarPreferencesStore(path).selected("user-1", "account-1")).toEqual([]);
+  const cleared = openCalendarPreferencesStore(path);
+  expect(cleared.selected("user-1", "account-1")).toEqual([]);
+  expect(cleared.daysToDisplay("user-1", "account-1")).toBe(5);
 });

@@ -1,8 +1,8 @@
 "use client";
 import { useClock } from "./useClock";
 
-export const DateTimeDisplay = () => {
-  const { currentDate, currentTime } = useClock();
+export const DateTimeDisplay = ({ timeZone }: { timeZone?: string }) => {
+  const { currentDate, currentTime } = useClock(timeZone);
 
   return (
     <div className="flex flex-col items-end text-ink">

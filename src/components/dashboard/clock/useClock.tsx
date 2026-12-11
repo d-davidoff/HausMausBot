@@ -1,33 +1,34 @@
 import { useEffect, useState } from "react";
+import { knownTimeZone } from "../../../../shared/time-zone";
 
-export const useClock = () => {
+export const useClock = (timeZone?: string) => {
   const [currentDate, setCurrentDate] = useState("");
   const [currentTime, setCurrentTime] = useState("");
 
   useEffect(() => {
+    const zone = knownTimeZone(timeZone) ?? undefined;
     const updateDateTime = () => {
       const now = new Date();
 
-      // Format time as HH:MM (e.g., 12:20)
       setCurrentTime(
         now.toLocaleTimeString([], {
+          timeZone: zone,
           hour: "2-digit",
           minute: "2-digit",
           hour12: false,
         }),
       );
 
-      // Format date as Month Day (e.g., November 7)
       setCurrentDate(
-        now.toLocaleDateString("en-US", { month: "long", day: "numeric" }),
+        now.toLocaleDateString("en-US", { timeZone: zone, month: "long", day: "numeric" }),
       );
     };
 
-    updateDateTime(); // Set immediately on mount
+    updateDateTime();
     const timer = setInterval(updateDateTime, 1000);
 
     return () => clearInterval(timer);
-  }, []);
+  }, [timeZone]);
 
   return { currentDate, currentTime };
 };

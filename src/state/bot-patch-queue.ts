@@ -1,5 +1,6 @@
 import type { Bot, BotAnnouncement } from "./store";
 import { relayLink } from "../lib/relay-server";
+import type { DashboardWidgetVisibility } from "../../shared/wire";
 
 export type BotUpdatePatch = Partial<
   Pick<
@@ -51,6 +52,8 @@ export type BotUpdatePatch = Partial<
     | "checkWork"
     | "mcpServers"
     | "uiInterfaceWebsiteUrl"
+    | "dashboardWidgets"
+    | "dashboardClockTimeZone"
     | "modelSelection"
   >
 > & {
@@ -132,6 +135,16 @@ const hasOwn = (value: object, key: PropertyKey): boolean =>
 
 const isAbortError = (error: unknown): boolean =>
   Boolean(error && typeof error === "object" && (error as { name?: unknown }).name === "AbortError");
+
+type DashboardWidgetPatch = { dashboardWidgets?: DashboardWidgetVisibility };
+
+export function mergeBotPatch<Base extends DashboardWidgetPatch, Patch extends DashboardWidgetPatch>(base: Base, patch: Patch): Base & Patch {
+  return {
+    ...base,
+    ...patch,
+    ...(patch.dashboardWidgets && { dashboardWidgets: { ...base.dashboardWidgets, ...patch.dashboardWidgets } }),
+  };
+}
 
 const stateOverlay = (patch: BotUpdatePatch): BotStatePatch => {
   const {
@@ -249,7 +262,7 @@ export function createBotPatchQueue(options: BotPatchQueueOptions): BotPatchQueu
         idleWaiters: [],
       };
       entries.set(botId, entry);
-      entry.pending = { ...entry.pending, ...patch };
+      entry.pending = mergeBotPatch(entry.pending, patch);
       if (hasOwn(patch, "approvalMode") && !hasOwn(patch, "applyToAllThreads")) delete entry.pending.applyToAllThreads;
       // A private Full/Custom grant cannot be cancelled once it crosses the Electron bridge.
       const inFlightMode = entry.inFlight.approvalMode;
@@ -298,7 +311,7 @@ export function createBotPatchQueue(options: BotPatchQueueOptions): BotPatchQueu
 
     overlayFor(botId) {
       const entry = entries.get(botId);
-      return entry ? stateOverlay({ ...entry.inFlight, ...entry.pending }) : {};
+      return entry ? stateOverlay(mergeBotPatch(entry.inFlight, entry.pending)) : {};
     },
 
     cancel(botId) {

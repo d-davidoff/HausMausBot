@@ -41,6 +41,7 @@ import { useGithubConnected, useGithubShown } from "@/lib/github-sign-in";
 import { mergeCompleteConnectorStatus, mergeCurrentConnectorStatus, onlyLatestConnectorResponses } from "@/lib/connector-status-merge";
 import { openBotSettings } from "./bot-panel/panel-link";
 import { openKeySettings } from "./keys/key-focus";
+import { clearPluginsInitialSearch, peekPluginsInitialSearch } from "@/lib/plugins-link";
 import { lacksAdminScope } from "@/lib/admin-scope";
 import { SavedKeysReset } from "./SavedKeysReset";
 import { botAppScope } from "@/lib/bot-app-access";
@@ -144,7 +145,7 @@ export function PluginsPanel() {
     connectorStatusMemory() === null ? "loading" : "ready",
   );
   const [error, setError] = useState<string | { key: LocaleKey } | null>(null);
-  const [typed, setSearch] = useState("");
+  const [typed, setSearch] = useState(() => peekPluginsInitialSearch() ?? "");
   const [tab, setTab] = useState<"marketplace" | "connected">("marketplace");
   const [showAllApps, setShowAllApps] = useState(false);
   const [hostedConnected, setHostedConnected] = useState<HostedConnections | null>(null);
@@ -235,11 +236,14 @@ export function PluginsPanel() {
       });
   }, [refreshConnectedStatus]);
 
-  useEffect(() => () => {
-    opening.current?.cancel();
-    opening.current = null;
-    for (const stop of polls.current.values()) stop();
-    polls.current.clear();
+  useEffect(() => {
+    clearPluginsInitialSearch();
+    return () => {
+      opening.current?.cancel();
+      opening.current = null;
+      for (const stop of polls.current.values()) stop();
+      polls.current.clear();
+    };
   }, []);
   const appGrants = useAppGrants({ status, emailConnected, inventoryReady: inventoryPhase === "ready" && !stale });
 

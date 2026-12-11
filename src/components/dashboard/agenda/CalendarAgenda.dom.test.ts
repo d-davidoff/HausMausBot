@@ -3,16 +3,20 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 
-const fixture = vi.hoisted(() => ({ connected: true }));
-vi.mock("../calendar/GoogleCalendarConnection", () => ({ GoogleCalendarConnection: () => null }));
+const fixture = vi.hoisted(() => ({ connected: true, dispatch: vi.fn() }));
 vi.mock("@/lib/connected-apps", () => ({
   connectorStatusMemory: () => ({ authoritative: true, services: { googlecalendar: { connected: fixture.connected } } }),
   preloadConnectedApps: async () => ({ authoritative: true, refused: false, services: { googlecalendar: { connected: fixture.connected } } }),
 }));
 vi.mock("@/lib/connector-status", () => ({ hasActiveConnection: (service: { connected?: boolean }) => service.connected === true }));
-vi.mock("@/state/store-select", () => ({ useStoreSelector: (select: (state: unknown) => unknown) => select({ pluginsOpen: false }) }));
+vi.mock("@/state/store-select", () => ({
+  useStoreSelector: (select: (state: unknown) => unknown) => select({ pluginsOpen: false }),
+  useStoreDispatch: () => fixture.dispatch,
+}));
 
+import { clearPluginsInitialSearch, peekPluginsInitialSearch } from "@/lib/plugins-link";
 import { setRelayLink } from "@/lib/relay-server";
+import { pickOption } from "@/testing/select";
 import { CalendarAgenda } from "./CalendarAgenda";
 import { CalendarProvider } from "../calendar/CalendarController";
 const agenda = (view: "configuration" | "presentation" = "presentation") => createElement(CalendarProvider, { children: createElement(CalendarAgenda, { view }) });
@@ -24,10 +28,49 @@ function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
 
+it("saves the chosen agenda range with existing preferences and uses it after reopening", async () => {
+  let settings = { selectedCalendarIds: ["family"], daysToDisplay: 3, timeZone: "Europe/Berlin" };
+  const saves: unknown[] = [];
+  setRelayLink({
+    close: () => undefined,
+    fetch: async (path, request) => {
+      if (request?.method === "PUT") {
+        const { calendarIds, daysToDisplay, timeZone } = JSON.parse(new TextDecoder().decode(request.body!));
+        saves.push({ calendarIds, daysToDisplay, timeZone });
+        settings = { selectedCalendarIds: calendarIds, daysToDisplay, timeZone };
+        return jsonResponse({ selectedCalendarIds: calendarIds });
+      }
+      if (path.includes("calendarId=")) {
+        return jsonResponse(Array.from({ length: settings.daysToDisplay }, (_, index) => ({
+          date: `2026-11-${20 + index}`, events: [],
+        })));
+      }
+      return jsonResponse({ calendars: [{ id: "family", name: "Family", primary: false }], ...settings });
+    },
+  });
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const select = () => container.querySelector<HTMLSelectElement>('section[aria-label="Display options"] select')!;
+  await act(async () => root.render(agenda("configuration")));
+  expect(select().value).toBe("3");
+  expect([...select().options].map((option) => option.value)).toEqual(["1", "2", "3", "4", "5"]);
+  await pickOption(select(), "5");
+  expect(saves).toEqual([{ calendarIds: ["family"], daysToDisplay: 5, timeZone: "Europe/Berlin" }]);
+  await act(async () => root.render(agenda()));
+  expect(container.querySelectorAll("time[datetime]")).toHaveLength(5);
+  await act(async () => root.render(null));
+  await act(async () => root.render(agenda("configuration")));
+  expect(select().value).toBe("5");
+  await act(async () => root.unmount());
+});
+
 afterEach(() => {
+  clearPluginsInitialSearch();
   setRelayLink(null);
   globalThis.fetch = nativeFetch;
   fixture.connected = true;
+  fixture.dispatch.mockClear();
   document.body.innerHTML = "";
   try {
     sessionStorage.clear();
@@ -74,11 +117,15 @@ it("routes reads and saves through serverFetch (RelayLink), recovers from save f
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
   expect(container.textContent).toContain("Personal");
   expect(relayCalls[0]).toEqual({ path: "/api/dashboard/calendar-agenda", method: "GET" });
+  const connection = container.querySelector<HTMLButtonElement>('button[aria-label="Manage Google Calendar connection"]')!;
+  await act(async () => connection.click());
+  expect(fixture.dispatch).toHaveBeenCalledWith({ type: "togglePlugins", open: true, surface: "apps" });
+  expect(peekPluginsInitialSearch()).toBe("Google Calendar");
 
   const boxes = container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
   await act(async () => { boxes[0]!.click(); });
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
-  expect(container.querySelector('[role="alert"]')?.textContent).toContain("Couldn’t save your calendar selection.");
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("Couldn’t save your agenda settings.");
   expect(container.querySelector("[aria-label='Calendar settings']")).toBeNull();
 
   await act(async () => { container.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(); });

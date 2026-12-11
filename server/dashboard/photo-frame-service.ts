@@ -264,6 +264,7 @@ export function createPhotoFrameService(options: {
         z.object({ action: z.literal("save"), albumId: opaque.nullable() }),
         z.object({ action: z.literal("pick"), albumId: opaque }),
         z.object({ action: z.literal("selection"), id: opaque }),
+        z.object({ action: z.literal("thumbnails"), id: opaque }),
         z.object({ action: z.literal("import"), id: opaque }),
       ]).safeParse(input);
       if (!parsed.success) throw new PhotoFrameError(400, "Invalid photo frame request.");
@@ -301,6 +302,18 @@ export function createPhotoFrameService(options: {
         return {};
       }
       const conn = needConnection(bot);
+      if (op.action === "thumbnails") {
+        const session = importSession(op.id, bot, actor);
+        const photos = await withAuth(bot, conn, (accessToken) => Promise.all(session.photos.map(async (photo) => {
+          try {
+            return { id: photo.id, url: await google.pickedThumbnail(accessToken, photo) };
+          } catch {
+            return { id: photo.id, url: null };
+          }
+        })));
+        importSession(op.id, bot, actor);
+        return { photos };
+      }
       if (op.action === "save" && op.albumId === null) {
         previews.delete(previewKey);
         save(bot, { ...conn, albumId: null });

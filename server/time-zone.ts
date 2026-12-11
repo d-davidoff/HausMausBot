@@ -7,20 +7,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { writeFileAtomic } from "./atomic.ts";
+import { knownTimeZone } from "../shared/time-zone.ts";
+export { knownTimeZone };
 
 export const TIME_ZONE_FILE = "time-zone.json";
-
-/** An IANA Area/Location name (or UTC) the runtime knows, as a browser reports it; null for an offset, an abbreviation
- * such as "IST" (which ICU still takes) or anything else. */
-export function knownTimeZone(value: unknown): string | null {
-  if (typeof value !== "string" || value.length > 64 || (value !== "UTC" && !/^[A-Za-z][\w+-]*(\/[\w+-]+){1,2}$/.test(value))) return null;
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: value });
-    return value;
-  } catch {
-    return null;
-  }
-}
 
 /** The zone this process tells time in: TZ when it names one, else the computer's. */
 export function currentTimeZone(env: NodeJS.ProcessEnv = process.env): string {

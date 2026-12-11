@@ -66,7 +66,7 @@ it("imports through OAuth and Picker, then serves only the saved album to its da
       ] });
     }
     if (url.host === "lh3.googleusercontent.com") {
-      if (url.pathname === "/p/picked=d") expect(headers.get("authorization")).toBe("Bearer fixture-access");
+      if (url.pathname === "/p/picked=d" || url.pathname === "/p/picked=w128-h128") expect(headers.get("authorization")).toBe("Bearer fixture-access");
       else expect(url.pathname).toMatch(/^\/p\/created=w\d+-h\d+$/);
       if (failNextDisplay) {
         failNextDisplay = false;
@@ -157,6 +157,8 @@ it("imports through OAuth and Picker, then serves only the saved album to its da
     expect(await perform("selection", { id: picker.id })).toMatchObject({ stage: "picking" });
     now += 2000;
     expect(await perform("selection", { id: picker.id })).toMatchObject({ stage: "ready", photos: [{ status: "pending" }] });
+    expect(await perform("thumbnails", { id: picker.id })).toEqual({ photos: [{ id: "picked", url: `data:image/png;base64,${synthetic.toString("base64")}` }] });
+    expect((await operation("thumbnails", { id: picker.id }, "viewer")).status).toBe(403);
     expect(hasPhoto).toBe(false);
     expect(await perform("import", { id: picker.id })).toMatchObject({ stage: "importing" });
     await expect.poll(() => perform("selection", { id: picker.id })).toMatchObject({ stage: "complete", photos: [{ status: "added" }] });

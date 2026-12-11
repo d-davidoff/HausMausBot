@@ -6,6 +6,8 @@ import { PHOTO_FRAME_RPC, RPC_HOST_REFUSED } from "../../../shared/app-frame/bri
 import { serverFetch } from "@/lib/relay-server";
 import { api } from "@/state/api";
 import { AppFrame, type AppFrameHandle } from "../app/AppFrame";
+import { t } from "@/lib/i18n";
+import { dashboardSettingsCard } from "./DashboardSettings";
 import type { WidgetSetup } from "./widget";
 
 const pathFor = (botId: string) => `/api/bots/${encodeURIComponent(botId)}/dashboard/photos`;
@@ -20,7 +22,7 @@ function usePhotoLoader(botId: string) {
   }, [botId]);
 }
 
-export function PhotoFrameConfiguration({ botId, onShowFrame }: { botId: string; onShowFrame?: () => void }) {
+export function PhotoFrameConfiguration({ botId, onShowFrame, inDashboardSettings }: { botId: string; onShowFrame?: () => void; inDashboardSettings?: boolean }) {
   const [doc, setDoc] = useState<AppDocument>();
   const [preview, setPreview] = useState<PhotoFrameSnapshot>();
   const [error, setError] = useState("");
@@ -37,8 +39,7 @@ export function PhotoFrameConfiguration({ botId, onShowFrame }: { botId: string;
     return () => stop.abort();
   }, [path, retry]);
 
-  return <div className="min-w-0 space-y-2 rounded-xl border border-hairline p-4">
-    <h2 className="text-base font-semibold text-ink">Photo Frame</h2>
+  const controls = <>
     {error && <div role="alert" className="space-y-2 text-sm text-ink-secondary">
       <p>{error}</p>
       <button type="button" className="ui-button ui-button-md ui-button-pill" onClick={() => { setError(""); setRetry((value) => value + 1); }}>Try again</button>
@@ -76,7 +77,21 @@ export function PhotoFrameConfiguration({ botId, onShowFrame }: { botId: string;
         }
       }}
     />}
+  </>;
+  if (!inDashboardSettings) return <div className="min-w-0 space-y-2 rounded-xl border border-hairline p-4">
+    <h2 className="text-base font-semibold text-ink">Photo Frame</h2>
+    {controls}
     {preview && <PhotoPlayback source={preview} load={load} preview />}
+  </div>;
+  return <div className="space-y-4">
+    <section className={dashboardSettingsCard}>
+      <h3 className="text-[17px] font-semibold text-ink">Google Photos</h3>
+      {controls}
+    </section>
+    {preview && <section className="space-y-2">
+      <h3 className="text-[17px] font-semibold text-ink">{t("publishedApps.card.preview")}</h3>
+      <PhotoPlayback source={preview} load={load} preview />
+    </section>}
   </div>;
 }
 

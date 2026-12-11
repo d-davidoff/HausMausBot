@@ -24,7 +24,7 @@ function renderInterfaceLayout(layout: Bot["uiInterfaceLayout"], botId: string, 
     case "website":
       return <WebsitePage key={botId} bot={bot} />;
     case "dashboard":
-      return <DashboardPage key={botId} botId={botId} />;
+      return <DashboardPage key={botId} bot={bot} />;
     case "cheat-sheet":
       return <CheatSheetPage />;
     case "custom":
@@ -45,7 +45,7 @@ export function BotInterfaceView({ bot }: { bot: Bot }) {
           </div>
         </div>
       </div>
-      <div data-bot-interface-page="" className="relative z-0 min-h-0 w-full flex-1">
+      <div data-bot-interface-page="" className={`relative z-0 min-h-0 w-full flex-1 ${parsePluginLayout(bot.uiInterfaceLayout) ? "pt-16" : ""}`}>
         {renderInterfaceLayout(bot.uiInterfaceLayout, bot.id, bot)}
       </div>
     </main>
