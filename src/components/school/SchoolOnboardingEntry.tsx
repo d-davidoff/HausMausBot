@@ -25,7 +25,7 @@ function ConnectAiModal({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** In-chat entry for starting, resuming, or managing school setup while viewing MausBot. */
+/** In-chat entry for starting or resuming school setup while viewing MausBot. */
 export function SchoolOnboardingEntry({ bot, messages }: { bot: Bot; messages: Message[] }) {
   const headingId = useId();
   const { config, instances, botCount } = useStoreSelector(
@@ -61,13 +61,14 @@ export function SchoolOnboardingEntry({ bot, messages }: { bot: Bot; messages: M
 
   if (openSchoolWidget && (!statusData.state.startedThreadId || statusData.state.startedThreadId === bot.threadId)) return null;
   const status = statusData.state.status;
+  if (status === "completed") return null;
   const aiReady = aiReadyForChat(instances) && statusData.aiReady;
   const introMsg = messages.find((message) => message.helperIntro);
   const introLive = Boolean(introMsg && !shouldHideOnboardingCard(introMsg, messages));
 
   if (introLive && status === "not_started") return null;
 
-  const start = async (mode: "setup" | "manage") => {
+  const start = async () => {
     if (pending) return;
     setPending(true);
     setError(null);
@@ -92,7 +93,7 @@ export function SchoolOnboardingEntry({ bot, messages }: { bot: Bot; messages: M
     const existingIds = new Set(messages.map((message) => message.id));
     const result = await startSchoolOnboarding({
       threadId: targetThreadId,
-      mode,
+      mode: "setup",
       existingMessageIds: existingIds,
       dispatch,
     });
@@ -127,18 +128,7 @@ export function SchoolOnboardingEntry({ bot, messages }: { bot: Bot; messages: M
           icon: <GraduationCap size={16} />,
           connectAi: false as const,
         }
-      : status === "completed"
-        ? {
-            kind: "completed" as const,
-            title: t("schoolOnboarding.entry.manageTitle"),
-            body: t("schoolOnboarding.entry.manageBody"),
-            action: t("schoolOnboarding.entry.manageAction"),
-            mode: "manage" as const,
-            primary: false,
-            icon: <GraduationCap size={16} />,
-            connectAi: false as const,
-          }
-        : {
+      : {
             kind: "not_started" as const,
             title: t("schoolOnboarding.entry.startTitle"),
             body: t("schoolOnboarding.entry.startBody"),
@@ -193,7 +183,7 @@ export function SchoolOnboardingEntry({ bot, messages }: { bot: Bot; messages: M
               data-school-entry-action={view.mode}
               disabled={pending}
               aria-busy={pending || undefined}
-              onClick={() => void start(view.mode)}
+              onClick={() => void start()}
               className={buttonClass}
             >
               <GraduationCap size={16} aria-hidden="true" />

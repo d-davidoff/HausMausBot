@@ -123,7 +123,7 @@ afterEach(async () => {
 });
 
 describe("SchoolOnboardingEntry", () => {
-  it("shows Set up school, Resume school setup, and Manage school setup according to persisted status", async () => {
+  it("shows setup and resume entries, and hides the entry after completion", async () => {
     await renderEntry();
     expect(host.querySelector('[data-school-onboarding-entry="not_started"]')?.textContent).toContain(t("schoolOnboarding.entry.startAction"));
 
@@ -141,7 +141,14 @@ describe("SchoolOnboardingEntry", () => {
     };
     resetSchoolOnboardingStateForTests();
     await renderEntry();
-    expect(host.querySelector('[data-school-onboarding-entry="completed"]')?.textContent).toContain(t("schoolOnboarding.entry.manageAction"));
+    expect(host.querySelector("[data-school-onboarding-entry]")).toBeNull();
+    f.statusResponse = {
+      state: { version: 2, status: "completed", department: "School", applied: { country: "Germany", schoolType: "Gymnasium", subjects: [] }, assistants: { tutors: [] }, updatedAt: 3 },
+      aiReady: false,
+    };
+    resetSchoolOnboardingStateForTests();
+    await renderEntry({ ...maus(), threadId: "another-thread" });
+    expect(host.querySelector("[data-school-onboarding-entry]")).toBeNull();
   });
 
   it("hides for non-MausBot threads, non-admins, default experience, and open live school widgets", async () => {
@@ -237,17 +244,12 @@ describe("SchoolOnboardingEntry", () => {
     f.dispatch.mockImplementation((action: { type?: string; onMade?: (threadId: string) => void }) => {
       if (action.type === "makeNewChat") action.onMade?.("t-real-new");
     });
-    f.statusResponse = {
-      state: { version: 2, status: "completed", department: "School", applied: { country: "Germany", schoolType: "Gymnasium", subjects: [] }, assistants: { tutors: [] }, updatedAt: 3 },
-      aiReady: true,
-    };
-    resetSchoolOnboardingStateForTests();
     await renderEntry({ ...maus(), threadId: "new-chat-maus" });
-    const manageBtn = host.querySelector<HTMLButtonElement>('[data-school-entry-action="manage"]')!;
-    await act(async () => { manageBtn.click(); });
+    const setupBtn = host.querySelector<HTMLButtonElement>('[data-school-entry-action="setup"]')!;
+    await act(async () => { setupBtn.click(); });
     await settle();
     expect(f.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "makeNewChat", botId: "maus", threadId: "new-chat-maus" }));
-    expect(f.startCalls).toEqual([{ threadId: "t-real-new", mode: "manage" }]);
+    expect(f.startCalls).toEqual([{ threadId: "t-real-new", mode: "setup" }]);
   });
 
   it("follows DESIGN.md tokens, distinct aria-labelledby names, bare icons, and localized error messages", async () => {
@@ -268,33 +270,19 @@ describe("SchoolOnboardingEntry", () => {
     expect(btn.className).toContain("ui-button-pill");
     expect(btn.className).toContain("ui-button-primary");
 
-    // Secondary button in manage mode omits ui-button-primary.
-    f.statusResponse = {
-      state: { version: 2, status: "completed", department: "School", applied: { country: "Germany", schoolType: "Gymnasium", subjects: [] }, assistants: { tutors: [] }, updatedAt: 3 },
-      aiReady: true,
-    };
-    resetSchoolOnboardingStateForTests();
-    await renderEntry();
-    const manageCard = host.querySelector<HTMLElement>("[data-school-onboarding-entry='completed']")!;
-    const manageBtn = manageCard.querySelector<HTMLButtonElement>("[data-school-entry-action='manage']")!;
-    expect(manageCard.querySelector("h3")!.textContent).toBe(t("schoolOnboarding.entry.manageTitle"));
-    expect(manageCard.querySelector("h3")!.textContent).not.toBe(manageBtn.textContent);
-    expect(manageBtn.className).toContain("ui-button-pill");
-    expect(manageBtn.className).not.toContain("ui-button-primary");
-
     // Localized newThreadError when makeNewChat fails.
     f.dispatch.mockImplementation((action: { type?: string; onError?: () => void }) => {
       if (action.type === "makeNewChat") action.onError?.();
     });
     await renderEntry({ ...maus(), threadId: "new-chat-maus" });
-    await act(async () => { host.querySelector<HTMLButtonElement>("[data-school-entry-action='manage']")!.click(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>("[data-school-entry-action='setup']")!.click(); });
     await settle();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain(t("schoolOnboarding.entry.newThreadError"));
 
     // Localized startError when startSchoolOnboarding rejects without a custom Error.
     f.startError = new Error("");
     await renderEntry(maus());
-    await act(async () => { host.querySelector<HTMLButtonElement>("[data-school-entry-action='manage']")!.click(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>("[data-school-entry-action='setup']")!.click(); });
     await settle();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain(t("schoolOnboarding.entry.startError"));
   });
