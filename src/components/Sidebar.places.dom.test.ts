@@ -100,6 +100,7 @@ const PLACE_MARKS = "[data-place-filter], [data-place-header], [data-place-group
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("fetch", () => new Promise(() => {}));
+  vi.stubGlobal("requestAnimationFrame", () => 0);
   dispatch.mockReset();
   for (const fn of Object.values(page)) fn.mockClear();
   localStorage.clear(); sessionStorage.clear();
