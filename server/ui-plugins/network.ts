@@ -31,7 +31,7 @@ export async function readPluginPages(domains: string[], input: unknown): Promis
     if (!url || url.protocol !== "https:" || url.port || url.username || url.password || (isIP(url.hostname) !== 0 || url.hostname.startsWith("[")) || !domains.includes(url.origin)) throw new Error("Domain is not allowed for this plugin.");
     return url.href;
   });
-  const { Agent, fetch } = await import("undici");
+  const { Agent, fetch } = (await import("undici")).default;
   agent ??= new Agent({ connect: { lookup: publicOnlyLookup() }, headersTimeout: 5000, bodyTimeout: 5000 });
   return Promise.all(urls.map(async (url) => {
     try {
