@@ -1,5 +1,5 @@
 import type { AppDocument } from "../../../shared/app";
-import { APP_FRAME_LIMITS, createAppBridge, type AppBridgeAdapter, type AppHostContext } from "../../../shared/app-frame/bridge";
+import { APP_FRAME_LIMITS, VIDEO_EMBED_RPC, createAppBridge, type AppBridgeAdapter, type AppHostContext } from "../../../shared/app-frame/bridge";
 import { APP_HEADING_METHOD, APP_SELECTION_CHARS, APP_SELECTION_METHOD } from "../../../shared/app-frame/helper";
 
 /** Exactly these two tokens: never allow-same-origin, allow-popups or allow-top-navigation, and no `allow`
@@ -214,7 +214,13 @@ export function mountAppFrame(options: AppFrameHostOptions): AppFrameHost {
         iframe.style.height = `${height}px`;
         if (!leaving) options.adapter.resize(height);
       },
-      engaged: () => !leaving && engagement.engaged(),
+      engaged: (method) => {
+        if (leaving) return false;
+        if (engagement.engaged()) return true;
+        // HTML propagates transient activation from a tap in the sandboxed frame to its ancestors.
+        return method === VIDEO_EMBED_RPC && ownerDocument.activeElement === iframe
+          && ownerDocument.hasFocus() && win?.navigator.userActivation?.isActive === true;
+      },
       now: () => Date.now(),
     },
   });

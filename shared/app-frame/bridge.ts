@@ -79,7 +79,7 @@ export interface AppBridgeAdapter {
   openLink(url: string): Promise<void> | void;
   setContext(update: AppContextUpdate): Promise<void> | void;
   resize(height: number): void;
-  engaged(): boolean;
+  engaged(method?: typeof VIDEO_EMBED_RPC): boolean;
   teardownRequested(): void;
   now(): number;
 }
@@ -427,7 +427,7 @@ export function createAppBridge(options: AppBridgeOptions): AppBridge {
     }
     if (method === VIDEO_EMBED_RPC) {
       if (!doc.messageId.startsWith("plugin:") || !doc.can.pluginVideoEmbed) return fail(id, RPC_HOST_REFUSED, "This app cannot open video embeds.");
-      if (!adapter.engaged()) return fail(id, RPC_HOST_REFUSED, "Select a video to open it.");
+      if (!adapter.engaged(method)) return fail(id, RPC_HOST_REFUSED, "Select a video to open it.");
       if (!rates.rpc.take()) return fail(id, RPC_HOST_REFUSED, "Too many video requests. Wait a moment.");
       try { respond(id, (await adapter.callRpc(method, params)) ?? {}); }
       catch (error) { const failure = rpcErrorFrom(error); fail(id, failure.code, failure.message); }

@@ -3,7 +3,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { APP_SAMPLES, MCP_APP_SAMPLES } from "../../../shared/app-samples";
-import { botHtmlDocument, mcpAppDocument, ROOM_CAN } from "../../../shared/app-frame/document";
+import { VIDEO_EMBED_RPC } from "../../../shared/app-frame/bridge";
+import { botHtmlDocument, mcpAppDocument, pluginHtmlDocument, ROOM_CAN } from "../../../shared/app-frame/document";
 import { APP_SELECTION_CHARS } from "../../../shared/app-frame/helper";
 import { APP_FRAME_SANDBOX, createAppIframe, mountAppFrame, trackAppEngagement, type AppFrameAdapter } from "./app-frame-host";
 
@@ -113,6 +114,41 @@ describe("the bridge on the desktop", () => {
     send({ jsonrpc: "2.0", id: request.id, result: {} });
     await done;
     expect(container.querySelector("iframe")).toBeNull();
+  });
+
+  it("accepts a video request with transient activation in the focused plugin frame", async () => {
+    const userActivation = { isActive: false, hasBeenActive: true };
+    vi.spyOn(window, "navigator", "get").mockReturnValue(Object.create(window.navigator, { userActivation: { value: userActivation } }));
+    const pluginDoc = pluginHtmlDocument({ pluginId: "home-exercise", html: "", uses: ["video-embed"] });
+    const calls = adapter();
+    const host = mountAppFrame({ container, doc: pluginDoc, title: "Home Exercise", height: 200, hostContext: {}, hostVersion: "1", adapter: calls });
+    const view = host.iframe.contentWindow!;
+    const posted = vi.spyOn(view, "postMessage");
+    const send = (data: unknown) => window.dispatchEvent(new MessageEvent("message", { data, source: view as unknown as MessageEventSource }));
+    send({ jsonrpc: "2.0", id: 1, method: "ui/initialize", params: {} });
+    send({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} });
+    const params = { video: { url: "https://www.instagram.com/reel/example/" } };
+    const requestVideo = (id: number) => send({ jsonrpc: "2.0", id, method: VIDEO_EMBED_RPC, params });
+
+    userActivation.isActive = true;
+    requestVideo(2);
+    expect(posted).toHaveBeenLastCalledWith(expect.objectContaining({ id: 2, error: expect.any(Object) }), "*");
+
+    host.iframe.focus();
+    userActivation.isActive = false;
+    requestVideo(3);
+    expect(posted).toHaveBeenLastCalledWith(expect.objectContaining({ id: 3, error: expect.any(Object) }), "*");
+
+    userActivation.isActive = true;
+    send({ jsonrpc: "2.0", id: 4, method: "ui/open-link", params: { url: params.video.url } });
+    expect(posted).toHaveBeenLastCalledWith(expect.objectContaining({ id: 4, error: expect.any(Object) }), "*");
+    expect(calls.openLink).not.toHaveBeenCalled();
+
+    requestVideo(5);
+    await tick();
+    expect(calls.callRpc).toHaveBeenCalledExactlyOnceWith(VIDEO_EMBED_RPC, params);
+    expect(posted).toHaveBeenLastCalledWith({ jsonrpc: "2.0", id: 5, result: {} }, "*");
+    host.destroy();
   });
 });
 
