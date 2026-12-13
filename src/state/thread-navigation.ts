@@ -98,18 +98,24 @@ export function openBotRow(
   onScreen: boolean,
 ) {
   const preserveView = Boolean(bot.uiInterfaceLayout);
-  const open = (threadId: string, switchTask: boolean) => {
-    const waiting = waitingThread(bot, threadId);
-    const loaded = threadId === bot.threadId && bot.switchingTo === undefined;
-    const messageId = waiting && loaded ? waitingMessageId(bot) : undefined;
-    const focusWait = waiting && (switchTask || !loaded || (!messageId && bot.hasMore === true));
-    if (switchTask || focusWait) return openBotThread(dispatch, bot, threadId, threadsShown, focusWait, preserveView);
-    dispatch({ type: "select", id: bot.id });
-    if (messageId) dispatch({ type: "focusMessage", threadId, messageId });
-  };
+  const open = (threadId: string, switchTask: boolean) => openBotThreadFocused(dispatch, bot, threadId, threadsShown, switchTask, preserveView);
   const marked = teamChats() ? null : markedThread(bot, threadsShown);
   if (!marked || marked === botOpensTo(bot, threadsShown) || (onScreen && marked === bot.threadId)) openBotDestination(dispatch, bot, threadsShown, open);
   else open(marked, true);
+}
+
+export function openTaskRow(dispatch: (action: Action) => void, bot: BotRow, threadId: string) {
+  openBotThreadFocused(dispatch, bot, threadId, false, threadId !== bot.threadId);
+}
+
+function openBotThreadFocused(dispatch: (action: Action) => void, bot: BotRow, threadId: string, threadsShown: boolean, switchTask: boolean, preserveView = false) {
+  const waiting = waitingThread(bot, threadId);
+  const loaded = threadId === bot.threadId && bot.switchingTo === undefined;
+  const messageId = waiting && loaded ? waitingMessageId(bot) : undefined;
+  const focusWait = waiting && (switchTask || !loaded || (!messageId && bot.hasMore === true));
+  if (switchTask || focusWait) return openBotThread(dispatch, bot, threadId, threadsShown, focusWait, preserveView);
+  dispatch({ type: "select", id: bot.id });
+  if (messageId) dispatch({ type: "focusMessage", threadId, messageId });
 }
 
 function waitingThread(bot: BotRow, threadId: string): boolean {

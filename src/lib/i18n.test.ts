@@ -146,14 +146,16 @@ describe("t", () => {
 describe("activePackComplete", () => {
   it("is true only for a pack other than English that has every English key", () => {
     expect(activePackComplete()).toBe(false);
-    locales["zz"] = { ...en };
+    // Built packs may trail English by the keys a change adds, so the complete pack is made here.
+    locales["zy"] = { ...en };
+    locales["zz"] = { "approval.held.native": "x" };
     try {
-      setLocale("zz");
+      setLocale("zy");
       expect(activePackComplete()).toBe(true);
-      locales["zz"] = { "approval.held.native": "x" };
       setLocale("zz");
       expect(activePackComplete()).toBe(false);
     } finally {
+      delete locales["zy"];
       delete locales["zz"];
     }
   });

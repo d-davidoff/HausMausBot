@@ -16,20 +16,20 @@ const HARD_CAP = 2000;
 const LISTED_FROM = 1000;
 
 const LINES: Record<string, number> = {
-  "server/index.ts": 14928,
-  "src/state/store.tsx": 3333,
-  "electron/main.mjs": 3109,
-  "server/store.ts": 2246,
-  "src/components/Sidebar.tsx": 1616,
+  "server/index.ts": 14723,
+  "src/state/store.tsx": 3301,
+  "electron/main.mjs": 3107,
+  "server/store.ts": 2236,
+  "src/components/Sidebar.tsx": 1602,
   "server/drivers/claude.ts": 1793,
   "server/drivers/acp/core.ts": 1514,
   "server/drivers/codex.ts": 1570,
-  "server/routines.ts": 1528,
+  "server/routines.ts": 1527,
   "src/components/ComputerPanel.tsx": 1771,
-  "src/components/RoutineCalendarPage.tsx": 1455,
+  "src/components/RoutineCalendarPage.tsx": 1445,
   "server/config.ts": 1191,
-  "src/components/ChatView.tsx": 1181,
-  "server/routine-requests.ts": 1467,
+  "src/components/ChatView.tsx": 1176,
+  "server/routine-requests.ts": 1445,
   "src/components/LocalComputerSection.tsx": 1433,
   "src/components/CursorAvatar.tsx": 1047,
   "server/skills.ts": 1336,
@@ -40,8 +40,7 @@ const LINES: Record<string, number> = {
   "src/components/PhoneSetupFlow.tsx": 1085,
   "server/cli.ts": 1052,
   "server/meetings/meetbot.ts": 1047,
-  "packages/phone-protocol/src/wire.ts": 1022, // The driver wire contract: one shared file keeps every request and reply shape together.
-  "src/components/ChatMarkdown.tsx": 1017,
+  "packages/phone-protocol/src/wire.ts": 1002, // The driver wire contract: one shared file keeps every request and reply shape together.
   "electron/data-dir-lease.node-test.mjs": 846, // the data-folder lease's own tests: many platform cases (Windows probes in data-dir-lease-windows.node-test.mjs)
 };
 
