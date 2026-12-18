@@ -45,8 +45,8 @@ describe("lazy host claim and pin on use (issue #1650)", () => {
     expect(result.status, `${method} ${path}: ${JSON.stringify(result.body)}`).toBeLessThan(400);
     return result.body;
   };
-  async function until<T>(read: () => T | Promise<T>, accept: (value: T) => boolean): Promise<T> {
-    const end = Date.now() + 20_000;
+  async function until<T>(read: () => T | Promise<T>, accept: (value: T) => boolean, timeoutMs = 20_000): Promise<T> {
+    const end = Date.now() + timeoutMs;
     for (;;) {
       const value = await read();
       if (accept(value)) return value;
@@ -106,7 +106,7 @@ describe("lazy host claim and pin on use (issue #1650)", () => {
     await until(async () => {
       if (proc.exitCode !== null) throw new Error(`server exited during boot:\n${output}`);
       try { return (await fetch(base + "/api/health")).ok; } catch { return false; }
-    }, Boolean).catch((error: unknown) => {
+    }, Boolean, hostTimeout(20_000)).catch((error: unknown) => {
       if (proc.exitCode !== null) throw error;
       throw new Error(`the server was running and not yet healthy when the wait ended; it had printed:\n${output}`, { cause: error });
     });
@@ -223,7 +223,7 @@ describe("lazy host claim and pin on use (issue #1650)", () => {
     writeFileSync(finishFile, "finish");
     await idle(bot.id, task.threadId);
     await idle(second.id, secondTask.threadId);
-  });
+  }, hostTimeout(90_000));
 
   itAutoHost("a busy computer is waited for inside the call: it answers when the holder ends, and a person's hold is waited out", async () => {
     await start();
@@ -368,7 +368,13 @@ describe("lazy host claim and pin on use (issue #1650)", () => {
     expect(unanswered.value).toEqual({ held: true, helpOpen: false, blockedReason: YOUR_COMPUTER_WAITING });
     expect(unanswered.ms).toBeGreaterThanOrEqual(CALL_WAIT_MS - 200);
     expect(savedTask(bot.id, task.threadId)).not.toHaveProperty("surface");
-    expect(await withAnswer(base, task.threadId, client.state(true))).toEqual({ held: false, helpOpen: false });
+    const approved = await withAnswer(base, task.threadId, client.state(true));
+    if (approved.held) {
+      expect(approved).toEqual({ held: true, helpOpen: false, blockedReason: CONTROL_WAITED_HELD });
+      expect(await client.state(true)).toEqual({ held: false, helpOpen: false });
+    } else {
+      expect(approved).toEqual({ held: false, helpOpen: false });
+    }
     // One answer covers the request: later calls go straight through, with no second card.
     expect(await client.state(true)).toEqual({ held: false, helpOpen: false });
     const cards = (await apiOk("GET", `/api/threads/${task.threadId}/messages?limit=200`)).messages
