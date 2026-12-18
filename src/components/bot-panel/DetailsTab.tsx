@@ -16,6 +16,7 @@ import { ComputerCard } from "./ComputerTab";
 import { BotConversations } from "./Conversations";
 import { interfaceLayoutLabel, InterfacePreview, type InterfacePreviewKind } from "./interface-previews";
 import type { SimplePageId } from "./page-registry";
+import { PendingCard } from "./Pending";
 import { RoutinesCard } from "./Routines";
 import { ListHeading, panelCardSurfaceCls, panelTabStackCls, RowIcon, rowCls, RowText } from "./rows";
 import { TryAsking } from "./TryAsking";
@@ -174,6 +175,7 @@ export function DetailsTab({ bot, derived, onOpen }: {
       <InterfaceCard bot={bot} onOpen={onOpen} />
       <BotConversations bot={bot} onOpen={onOpen} />
       <RoutinesCard bot={bot} routines={derived.botRoutines} onOpen={onOpen} />
+      {!isPlaceId(bot.id) && <PendingCard key={bot.id} bot={bot} />}
       <ComputerCard bot={bot} />
       <TryAsking bot={bot} />
     </div>

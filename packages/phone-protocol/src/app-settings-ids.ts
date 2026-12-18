@@ -44,6 +44,8 @@ export const SKIN_IDS = [
   "diwali",
   "aurora",
   "glass",
+  "classic-daylight",
+  "classic-midnight",
 ] as const;
 export const FONT_IDS = ["skin", "system", "inter", "poppins", "serif"] as const;
 export const CHAT_WIDTH_IDS = ["standard", "wide", "full"] as const;
