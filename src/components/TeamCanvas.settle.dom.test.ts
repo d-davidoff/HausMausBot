@@ -55,11 +55,14 @@ const team = (computers: boolean) => [
   bot("ana", "Sales"), bot("ben", "Sales"), bot("cy", "Ops"), bot("dee", "Ops"),
 ];
 
+const resizeCallbacks = new Set<() => void>();
 class FixtureResizeObserver {
   private readonly targets = new Set<Element>();
   constructor(private readonly callback: ResizeObserverCallback) {}
   observe(target: Element) {
     this.targets.add(target);
+    const notify = () => this.callback([{ target, contentRect: target.getBoundingClientRect() } as ResizeObserverEntry], this as unknown as ResizeObserver);
+    resizeCallbacks.add(notify);
     queueMicrotask(() => {
       if (!this.targets.has(target)) return;
       this.callback([{ target, contentRect: target.getBoundingClientRect() } as ResizeObserverEntry], this as unknown as ResizeObserver);
@@ -72,6 +75,7 @@ const elementRect = HTMLElement.prototype.getBoundingClientRect;
 let container: HTMLDivElement, root: Root;
 
 beforeEach(() => {
+  resizeCallbacks.clear();
   vi.stubGlobal("ResizeObserver", FixtureResizeObserver);
   HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
     return this.matches("[data-team-canvas]") ? new DOMRect(0, 0, 1200, 800) : elementRect.call(this);
@@ -120,6 +124,20 @@ for (const computers of [false, true]) {
     expect(shown[0]).toContain(`screens ${computers ? 1 : 0}`);
   });
 }
+
+it("keeps a fitted map in view when the window narrows", async () => {
+  fixture.computers = [];
+  fixture.set({ ...initialState, bots: team(false), sections: ["Sales", "Ops"] });
+  root.render(createElement(TeamMapPage));
+  await watch(200, []);
+  const canvas = container.querySelector<HTMLElement>("[data-team-canvas]")!;
+  const scale = () => Number(look()?.match(/scale\(([^)]+)\)/)?.[1]);
+  const wide = scale();
+  canvas.getBoundingClientRect = () => new DOMRect(0, 0, 375, 720);
+  for (const callback of resizeCallbacks) callback();
+  await watch(10, []);
+  expect(scale()).toBeLessThan(wide);
+});
 
 it("a bot working in the background remounts no card and moves nothing on the canvas", async () => {
   fixture.computers = [{ id: "chief", kind: "bot", name: "chief", botIds: ["chief"], state: "idle" }];

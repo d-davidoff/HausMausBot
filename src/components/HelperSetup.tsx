@@ -1,7 +1,9 @@
+import { cloudEntry } from "@/lib/cloud-entry";
 import { useState } from "react";
 import { AppWindow, Bell, Bot as BotIcon, CircleAlert, Cloud, Download, GraduationCap, Mail, Smartphone, Sparkles, type LucideIcon } from "lucide-react";
 
 import { track } from "@/lib/analytics";
+import { promotionsEnabled } from "@/lib/feature-flags";
 import { INTRO_CHIPS, setupSteps, type IntroChip, type SetupStep } from "@/lib/default-bot";
 import { schoolExperienceEnabled } from "@/lib/feature-flags";
 import { t } from "@/lib/i18n";
@@ -39,7 +41,7 @@ export function setupAction(step: Exclude<SetupStep, "school">): Action {
 
 /** What is left to set up, under MausBot's intro on a new install (Advanced mode). */
 export function HelperSetup({ threadId }: { threadId?: string } = {}) {
-  const { aiReady, instances, ownBots, onCloud, team, config, mausThreadId, openSchoolWidget } = useStoreSelector((s) => {
+  const { aiReady, instances, ownBots, onCloud, team, promotions, config, mausThreadId, openSchoolWidget } = useStoreSelector((s) => {
     const maus = s.bots.find((bot) => bot.defaultBot && !bot.hidden);
     const targetId = threadId ?? maus?.threadId;
     const msgs = targetId ? s.bots.find((bot) => bot.threadId === targetId)?.messages ?? [] : [];
@@ -49,6 +51,7 @@ export function HelperSetup({ threadId }: { threadId?: string } = {}) {
       ownBots: s.bots.filter((bot) => !bot.hidden && !bot.defaultBot).length,
       onCloud: s.config?.cloudHome === true,
       team: Boolean(s.config?.team),
+      promotions: promotionsEnabled(s.config),
       config: s.config,
       mausThreadId: maus?.threadId,
       openSchoolWidget: msgs.some((m) => m.kind === "widget" && !m.widget?.settled && isSchoolOnboardingRoot(m.widget?.root)),
@@ -67,6 +70,7 @@ export function HelperSetup({ threadId }: { threadId?: string } = {}) {
     ownBots,
     onCloud,
     team,
+    promotions,
     remote: typeof window !== "undefined" && window.ogb?.remoteClient?.active === true,
     school: schoolReady,
   });
@@ -85,7 +89,7 @@ export function HelperSetup({ threadId }: { threadId?: string } = {}) {
       });
       return;
     }
-    if (step === "cloud") track("onboarding_cloud", { action: "start_trial" });
+    if (step === "cloud") track("onboarding_cloud", { action: "open" });
     dispatch(setupAction(step));
   };
   return (
@@ -98,7 +102,7 @@ export function HelperSetup({ threadId }: { threadId?: string } = {}) {
               const { label, icon: Icon } = STEPS[step];
               const busy = step === "school" && startingSchool;
               return (
-                <button key={step} type="button" data-helper-step={step} disabled={busy} aria-busy={busy || undefined} onClick={() => runStep(step)}
+                <button key={step} type="button" ref={step === "cloud" ? cloudEntry.onboarding : undefined} data-helper-step={step} disabled={busy} aria-busy={busy || undefined} onClick={() => runStep(step)}
                   className="inline-flex items-center gap-1.5 rounded-full bg-accent/10 px-3 py-1.5 text-[13px] font-medium text-ink hover:bg-accent/20 disabled:opacity-60">
                   <Icon size={14} aria-hidden="true" className="text-accent" />{t(label)}
                 </button>
@@ -177,7 +181,7 @@ export function IntroChips({ chips, threadId }: { chips: readonly IntroChip[]; t
     }
     setTapped((now) => new Set([...now, chip]));
     if (chip === "ai") return setConnecting(true);
-    if (chip === "cloud") track("onboarding_cloud", { action: "start_trial" });
+    if (chip === "cloud") track("onboarding_cloud", { action: "open" });
     dispatch(chipAction(chip));
   };
   return (
@@ -189,7 +193,7 @@ export function IntroChips({ chips, threadId }: { chips: readonly IntroChip[]; t
               const { label, icon: Icon } = CHIPS[chip];
               const busy = chip === "school" && startingSchool;
               return (
-                <button key={chip} type="button" data-helper-step={chip} disabled={busy} aria-busy={busy || undefined} onClick={() => tap(chip)}
+                <button key={chip} type="button" ref={chip === "cloud" ? cloudEntry.onboarding : undefined} data-helper-step={chip} disabled={busy} aria-busy={busy || undefined} onClick={() => tap(chip)}
                   className="inline-flex h-8 items-center gap-2 rounded-full border-[0.5px] border-ink/[0.08] bg-card px-3 text-[14px] leading-5 text-ink transition-colors hover:bg-raised-hover disabled:opacity-60">
                   <Icon size={16} aria-hidden="true" className="text-ink-secondary" />{t(label)}
                 </button>
