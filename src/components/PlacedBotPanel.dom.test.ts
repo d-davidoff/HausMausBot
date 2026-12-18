@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The whole panel of a My Cloud bot open in place, in a real DOM, opened row by row and section by section: every request
 // it makes reaches the bot's place through this computer's server, and none asks this computer's own server about
-// anything of its own (its vault, config, engines, routines, apps) on the bot's behalf; no desktop bridge acts for it.
+// anything of its own (its vault, config, engines, routines) on the bot's behalf; no desktop bridge acts for it.
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -34,6 +34,7 @@ const { placeOfModelsPath } = await import("../../shared/place-ids");
  * is about the bot, and nothing of the place's is read or changed by it. */
 const LOCAL = new Map<string, string>([
   ["GET /api/connectors/catalog", "app names and logos, the same for every place"],
+  ["GET /api/ui-plugins", "interface plugins available from this page's server"],
   ["GET /api/auth/session", "who is signed in to this window"],
   ["PUT /api/window-prefs", "which section this window's panel keeps open"],
 ]);
@@ -161,6 +162,7 @@ describe("the panel of a My Cloud bot open in place", () => {
       for (const { id } of BOT_SECTIONS) await mount({ section: id });
     } finally { mode.advanced = false; }
     expect(asked.some((line) => line.includes("/memory"))).toBe(true);
+    expect(asked).toContain("GET /api/ui-plugins");
     expect(strays()).toEqual([]);
     expect(unrelayed()).toEqual([]);
     expect(bridge.setCredential).not.toHaveBeenCalled();
