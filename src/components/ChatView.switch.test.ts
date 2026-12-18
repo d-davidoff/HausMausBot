@@ -151,7 +151,6 @@ beforeAll(async () => {
   flushSync(() => dispatch({ type: "select", id: "a" }));
   await frames();
   await switchTo("b");
-  await switchTo("a");
 });
 afterAll(() => {
   flushSync(() => root.unmount());
@@ -161,6 +160,7 @@ afterAll(() => {
 
 describe("switching between two long chats", () => {
   it("draws the newest rows in the click's commit and the rest of the window after it", async () => {
+    await switchTo("a");
     const { first, mounted, again, chat, commits } = await switchTo("b");
     expect(first.ids.at(-1)).toBe("b-digest-23");
     expect(first.rows).toBeGreaterThan(5);

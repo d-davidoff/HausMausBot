@@ -1,4 +1,3 @@
-import { addCitationToDraft } from "@/lib/drafts";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/cn";
@@ -381,8 +380,4 @@ export function CitationBadge({
 export function SentCitations({ citations, onNavigate }: { citations: CitationAttachment[]; onNavigate: (citation: CitationAttachment) => Promise<boolean> }) {
   if (!citations.length) return null;
   return <div className="mt-2 flex flex-wrap gap-1.5">{citations.map((citation) => <CitationBadge key={citation.id} citation={citation} onNavigate={() => onNavigate(citation)} />)}</div>;
-}
-
-export function ChatCitationToolbar({ viewportRef }: { viewportRef: RefObject<HTMLElement | null> }) {
-  return <CitationSelectionToolbar viewportRef={viewportRef} onAdd={(citation, send) => addCitationToDraft(`bot:${citation.source.ownerId}:${citation.source.threadId}`, citation, send)} />;
 }
