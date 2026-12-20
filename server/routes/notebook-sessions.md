@@ -1,0 +1,7 @@
+# Notebook sessions
+
+Sessions are held in memory and end on server restart. A signed-in, email-backed member with permission to chat in a visible conversation can create one using `POST /api/notebook/sessions` with `botId`, `threadId` and `messageId`. The message must be a currently active text message from the bot. The reply returns an opaque session ID and an invitation. The invitation expires after five minutes and must be submitted in the JSON body of `POST /api/notebook/sessions/redeem` by another authenticated session for the same member. A successful redemption consumes it. An invitation does not sign a device in.
+
+The companion reads `GET /api/notebook/sessions/{id}` after redemption. Every request rechecks the member, chat permissions, thread visibility and selected message. The server does not substitute the conversation currently open on another device. `DELETE /api/notebook/sessions/{id}` ends a session. Sessions expire after eight hours. If a session expires, access is revoked, or the server restarts, launch a new invitation for the original exercise. The caller retains responsibility for any local draft.
+
+Paired sessions without a stable email-backed member identity cannot create or redeem notebook sessions. This restriction avoids treating separate anonymous device sessions as the same person. A future integration needs an explicitly verified shared identity for that configuration.

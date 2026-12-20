@@ -342,6 +342,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   feature?: "sharedComputers" | "perBotLocalVm";
   memberOnly?: boolean;
 }> = [
+  { methods: ["POST", "GET", "DELETE"], path: /^\/api\/notebook\/sessions(?:\/[\w-]+(?:\/redeem)?)?$/ },
   { methods: ["GET"], path: /^\/api\/auth\/session$/ },
   { methods: ["GET"], path: /^\/api\/notifications$/ },
   { methods: ["POST"], path: /^\/api\/notifications\/read-all$/ },
