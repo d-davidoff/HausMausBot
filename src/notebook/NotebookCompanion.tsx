@@ -3,7 +3,7 @@ import { serverFetch } from "@/lib/relay-server";
 import { t } from "@/lib/i18n";
 import type { SessionState } from "@/lib/session";
 import type { NotebookSession } from "../../shared/notebook-session";
-import { NotebookCanvas } from "./NotebookCanvas";
+import { NotebookSubmission } from "./NotebookSubmission";
 
 const SESSION_KEY = "omb.notebook.session";
 class InvitationUnavailable extends Error {}
@@ -62,6 +62,6 @@ export function NotebookCompanion({ session }: { session: SessionState }) {
     const timer = setInterval(() => void check(), 5000);
     return () => { stopped = true; clearInterval(timer); };
   }, [notebook]);
-  if (notebook && identity && owner === identity) return <><div role="status" className="bg-panel px-4 py-1 text-sm text-ink-secondary">{t(`notebook.${status}`)}</div><NotebookCanvas memberId={notebook.memberId} exerciseId={JSON.stringify([notebook.exercise.botId, notebook.exercise.threadId, notebook.exercise.messageId])} title={notebook.exercise.label} exercise={notebook.exercise.preview} /></>;
+  if (notebook && identity && owner === identity) return <><div role="status" className="bg-panel px-4 py-1 text-sm text-ink-secondary">{t(`notebook.${status}`)}</div><NotebookSubmission notebook={notebook} /></>;
   return <main className="mx-auto max-w-lg p-6 text-ink"><h1 className="text-[20px] font-semibold">{t("notebook.title")}</h1><p role="status" className="mt-3 text-sm text-ink-secondary">{t(`notebook.${status}`)}</p>{status === "pair" && <a className="ui-button ui-button-sm mt-4 inline-flex" href="/pair">{t("notebook.signIn")}</a>}{status === "offline" && <button className="ui-button ui-button-sm mt-4" onClick={() => location.reload()}>{t("notebook.tryAgain")}</button>}</main>;
 }

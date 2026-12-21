@@ -14,6 +14,8 @@ it("keeps pen drafts separate between members and ignores touch", async () => {
   const props = { memberId: "one", exerciseId: "math", title: "Math", exercise: "Example", onExport: vi.fn() };
   await act(async () => { root.render(createElement(NotebookCanvas, props)); });
   const page = host.querySelector("svg")!;
+  expect(page.parentElement?.querySelector("p")?.textContent).toBe("Example");
+  expect(page.parentElement?.firstElementChild?.tagName).toBe("P");
   page.setPointerCapture = () => {};
   page.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 800 }) as DOMRect;
   await act(async () => {
@@ -30,6 +32,7 @@ it("keeps pen drafts separate between members and ignores touch", async () => {
   expect(host.querySelectorAll("circle")).toHaveLength(0);
   await act(async () => { root.render(createElement(NotebookCanvas, props)); });
   expect(host.querySelectorAll("circle")).toHaveLength(1);
+  expect(host.querySelector("circle")?.getAttribute("cy")).toBe("200");
   await act(async () => { root.unmount(); });
   host.remove();
 });

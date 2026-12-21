@@ -14995,5 +14995,17 @@
   "notebook.pair": "Pair or sign in on this iPad, then scan the code again.",
   "notebook.signIn": "Sign in or pair",
   "notebook.tryAgain": "Try again",
-  "notebook.link": "Notebook link"
+  "notebook.link": "Notebook link",
+  "notebook.sending": "Sending your work…",
+  "notebook.checkWork": "Check my work",
+  "notebook.retrySending": "Retry sending",
+  "notebook.sent": "Your work was sent. Look for feedback on the laptop.",
+  "notebook.retryPending": "Your previous work is ready to retry. Your latest writing is still here.",
+  "notebook.submissionFailed": "Could not send your work. Check the connection and retry.",
+  "notebook.submissionBusy": "Could not send your work. The conversation may be busy; try again shortly.",
+  "notebook.submissionExpired": "Open a new notebook code for this exercise on the laptop, then retry.",
+  "notebook.imageUnsupported": "This AI cannot receive images. Choose an AI that can, then retry.",
+  "notebook.submissionNotSaved": "Could not save your work for retry on this device. Your writing is still here.",
+  "notebook.savedSubmissionUnavailable": "Could not open the saved submission on this device. Your writing is still here.",
+  "notebook.receiptNotSaved": "Your work was sent, but its receipt could not be saved. Retry safely if needed."
 }

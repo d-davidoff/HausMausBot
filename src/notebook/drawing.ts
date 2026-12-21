@@ -2,6 +2,9 @@ export type Point = { x: number; y: number };
 export type Stroke = Point[];
 export const PAGE_WIDTH = 1200;
 export const PAGE_HEIGHT = 1600;
+export const EXERCISE_FONT = "32px sans-serif";
+const EXERCISE_MARGIN = 64;
+const EXERCISE_LINE_HEIGHT = 44;
 const ERASER_RADIUS = 18;
 
 export function pagePoint(clientX: number, clientY: number, rect: DOMRect): Point {
@@ -40,11 +43,37 @@ export function draftKey(memberId: string, exerciseId: string): string {
   return `notebook-draft:${JSON.stringify([memberId, exerciseId])}`;
 }
 
-export function renderPage(context: CanvasRenderingContext2D, strokes: Stroke[]): void {
+export type ExerciseLayout = { lines: string[]; height: number };
+
+export function layoutExercise(exercise: string, measure: (text: string) => number): ExerciseLayout {
+  if (!exercise.trim()) return { lines: [], height: 0 };
+  const maxWidth = PAGE_WIDTH - EXERCISE_MARGIN * 2;
+  const lines: string[] = [];
+  for (const paragraph of exercise.split(/\r\n|\r|\n/)) {
+    let line = "";
+    for (const word of paragraph.trim().split(/\s+/).filter(Boolean)) {
+      const joined = line ? `${line} ${word}` : word;
+      if (measure(joined) <= maxWidth) { line = joined; continue; }
+      if (line) { lines.push(line); line = ""; }
+      for (const character of word) {
+        if (line && measure(line + character) > maxWidth) { lines.push(line); line = ""; }
+        line += character;
+      }
+    }
+    lines.push(line);
+  }
+  return { lines, height: EXERCISE_MARGIN + lines.length * EXERCISE_LINE_HEIGHT + 32 };
+}
+
+export function renderPage(context: CanvasRenderingContext2D, strokes: Stroke[], exercise: ExerciseLayout = { lines: [], height: 0 }): void {
   context.fillStyle = "#ffffff";
-  context.fillRect(0, 0, PAGE_WIDTH, PAGE_HEIGHT);
+  context.fillRect(0, 0, PAGE_WIDTH, PAGE_HEIGHT + exercise.height);
   context.strokeStyle = "#171717";
   context.fillStyle = "#171717";
+  if (exercise.lines.length) {
+    context.font = EXERCISE_FONT;
+    exercise.lines.forEach((line, index) => context.fillText(line, EXERCISE_MARGIN, EXERCISE_MARGIN + index * EXERCISE_LINE_HEIGHT));
+  }
   context.lineWidth = 4;
   context.lineCap = "round";
   context.lineJoin = "round";
@@ -52,13 +81,13 @@ export function renderPage(context: CanvasRenderingContext2D, strokes: Stroke[])
     const first = stroke[0]!;
     if (stroke.length === 1) {
       context.beginPath();
-      context.arc(first.x, first.y, 2, 0, Math.PI * 2);
+      context.arc(first.x, first.y + exercise.height, 2, 0, Math.PI * 2);
       context.fill();
       continue;
     }
     context.beginPath();
-    context.moveTo(first.x, first.y);
-    for (const point of stroke.slice(1)) context.lineTo(point.x, point.y);
+    context.moveTo(first.x, first.y + exercise.height);
+    for (const point of stroke.slice(1)) context.lineTo(point.x, point.y + exercise.height);
     context.stroke();
   }
 }

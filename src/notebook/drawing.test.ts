@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { draftKey, eraseAt, PAGE_HEIGHT, PAGE_WIDTH, pagePoint, parseDraft, renderPage } from "./drawing";
+import { draftKey, eraseAt, layoutExercise, PAGE_HEIGHT, PAGE_WIDTH, pagePoint, parseDraft, renderPage } from "./drawing";
 
 describe("notebook drawing", () => {
   it("maps the same page position across rotations and clamps edges", () => {
@@ -28,5 +28,25 @@ describe("notebook drawing", () => {
     const context = { fillRect: () => calls.push("background"), beginPath: () => {}, arc: () => calls.push("dot"), fill: () => {}, moveTo: () => {}, lineTo: () => {}, stroke: () => {} } as unknown as CanvasRenderingContext2D;
     renderPage(context, [[{ x: 1, y: 2 }]]);
     expect(calls).toEqual(["background", "dot"]);
+  });
+
+  it("wraps the exercise and draws it above existing handwriting in the exported page", () => {
+    const measure = (text: string) => Array.from(text).length * 32;
+    const exercise = "Find f(4) when f(x) = 2x + 3. " + "x".repeat(80);
+    const layout = layoutExercise(exercise, measure);
+    expect(layout.lines.length).toBeGreaterThan(1);
+    expect(layout.lines.every((line) => measure(line) <= PAGE_WIDTH - 128)).toBe(true);
+    expect(layout.lines.join(" ").replace(/ /g, "")).toBe(exercise.replace(/ /g, ""));
+    const calls: unknown[][] = [];
+    const context = {
+      fillRect: (...args: number[]) => calls.push(["background", ...args]),
+      fillText: (...args: [string, number, number]) => calls.push(["text", ...args]),
+      beginPath: () => {}, arc: (x: number, y: number) => calls.push(["dot", x, y]), fill: () => {},
+    } as unknown as CanvasRenderingContext2D;
+    renderPage(context, [[{ x: 10, y: 20 }]], layout);
+    expect(calls[0]).toEqual(["background", 0, 0, PAGE_WIDTH, PAGE_HEIGHT + layout.height]);
+    expect(calls.filter(([kind]) => kind === "text").map(([, line]) => line)).toEqual(layout.lines);
+    expect(calls.at(-1)).toEqual(["dot", 10, 20 + layout.height]);
+    expect(layoutExercise("", measure)).toEqual({ lines: [], height: 0 });
   });
 });
