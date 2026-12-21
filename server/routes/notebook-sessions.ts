@@ -1,8 +1,11 @@
 import { randomBytes } from "node:crypto";
 import type { NotebookExercise, NotebookInvitation, NotebookSession } from "../../shared/notebook-session.ts";
 import type { RequestAuth } from "../request-auth.ts";
-import { personKey } from "../person-key.ts";
+import { lendingPersonKey, OWN_SERVER_LENDER, personKey, type OwnServer } from "../person-key.ts";
 import { PASS, type RouteHandler } from "./table.ts";
+import { IMAGE_MAX_BYTES, validateAttachmentUploadId } from "../attachments.ts";
+import type { IncomingMessage } from "node:http";
+import { validateNotebookPng } from "../notebook-image.ts";
 
 const INVITATION_TTL = 5 * 60_000;
 const SESSION_TTL = 8 * 60 * 60_000;
@@ -13,11 +16,41 @@ type Dependencies = {
   member(auth: RequestAuth): string | null;
   exercise(auth: RequestAuth, target: Target): NotebookExercise | null;
   now?: () => number;
+  submit?: (auth: RequestAuth, session: NotebookSession, attemptId: string, image: Buffer, current: () => NotebookSession | null) => Promise<unknown>;
 };
 
-export function notebookMember(auth: RequestAuth, isLive: (id: string) => boolean): string | null {
-  if (auth.kind !== "session" || !auth.session.email?.trim() || !isLive(auth.session.id)) return null;
-  return personKey(auth.session);
+function readNotebookImage(req: IncomingMessage): Promise<Buffer> {
+  const declared = req.headers["content-length"];
+  if (declared !== undefined) {
+    const length = Number(declared);
+    if (!Number.isSafeInteger(length) || length < 0 || length > IMAGE_MAX_BYTES) {
+      req.resume();
+      return Promise.reject(Object.assign(new Error(length > IMAGE_MAX_BYTES ? "Notebook image is too large" : "Invalid content length"), { status: length > IMAGE_MAX_BYTES ? 413 : 400 }));
+    }
+  }
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let received = 0, finished = false;
+    const fail = (status: number, message: string) => { if (!finished) { finished = true; reject(Object.assign(new Error(message), { status })); } };
+    req.on("data", (value: Buffer | string) => {
+      if (finished) return;
+      const chunk = Buffer.isBuffer(value) ? value : Buffer.from(value);
+      received += chunk.length;
+      if (received > IMAGE_MAX_BYTES) return fail(413, "Notebook image is too large");
+      chunks.push(chunk);
+    });
+    req.on("end", () => { if (!finished) { finished = true; resolve(Buffer.concat(chunks, received)); } });
+    req.on("error", () => fail(400, "Could not read the notebook image"));
+    req.on("aborted", () => fail(400, "Could not read the notebook image"));
+  });
+}
+
+export function notebookMember(auth: RequestAuth, isLive: (id: string) => boolean, own: OwnServer = null): string | null {
+  if (auth.kind === "loopback") return own && auth.desktopViewer && auth.trust !== "service" && auth.scopes.includes("admin") ? OWN_SERVER_LENDER : null;
+  if (!isLive(auth.session.id)) return null;
+  const person = lendingPersonKey(auth.session, own);
+  if (own && auth.scopes.includes("admin") && person === OWN_SERVER_LENDER) return person;
+  return auth.session.email?.trim() ? personKey(auth.session) : null;
 }
 
 export function createNotebookSessions(deps: Dependencies) {
@@ -30,7 +63,7 @@ export function createNotebookSessions(deps: Dependencies) {
   function view(auth: RequestAuth, id: string, entry: RecordEntry): NotebookSession | null {
     if (entry.expiresAt <= now() || deps.member(auth) !== entry.member) return null;
     const exercise = deps.exercise(auth, entry.exercise);
-    return exercise ? { id, exercise, expiresAt: entry.expiresAt } : null;
+    return exercise ? { id, memberId: entry.member, exercise, expiresAt: entry.expiresAt } : null;
   }
   function create(auth: RequestAuth, target: Target): NotebookInvitation | null {
     prune();
@@ -66,9 +99,23 @@ export function createNotebookSessions(deps: Dependencies) {
 export function createNotebookSessionRoutes(deps: Dependencies): RouteHandler {
   const sessions = createNotebookSessions(deps);
   return async ({ req, res, path, method, auth, json, readBody }) => {
+    const attempt = /^\/api\/notebook\/sessions\/([\w-]+)\/attempts\/([\w-]+)$/.exec(path);
     const item = /^\/api\/notebook\/sessions\/([\w-]+)$/.exec(path);
-    if (path !== "/api/notebook/sessions" && path !== "/api/notebook/sessions/redeem" && !item) return PASS;
+    if (path !== "/api/notebook/sessions" && path !== "/api/notebook/sessions/redeem" && !item && !attempt) return PASS;
     res.setHeader("cache-control", "no-store");
+    if (attempt) {
+      if (method !== "POST" || !deps.submit) return PASS;
+      const current = () => sessions.inspect(auth, attempt[1]!);
+      const session = current();
+      if (!session) { req.resume(); return json(res, 404, { error: "Notebook session unavailable" }); }
+      if (String(req.headers["content-type"] ?? "").split(";", 1)[0]?.trim().toLowerCase() !== "image/png") { req.resume(); return json(res, 415, { error: "Send a PNG image" }); }
+      let attemptId: string;
+      try { attemptId = validateAttachmentUploadId(attempt[2])!; } catch (error) { req.resume(); throw error; }
+      const image = await readNotebookImage(req);
+      validateNotebookPng(image);
+      if (!current()) return json(res, 404, { error: "Notebook session unavailable" });
+      return json(res, 202, await deps.submit(auth, session, attemptId, image, current));
+    }
     if (method === "GET" && item) {
       const result = sessions.inspect(auth, item[1]!);
       return json(res, result ? 200 : 404, result ?? { error: "Notebook session unavailable" });

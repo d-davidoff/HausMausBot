@@ -17,6 +17,14 @@ export interface NotebookInvitation {
 /** The current exercise and expiry of an active notebook session. */
 export interface NotebookSession {
   id: string;
+  memberId: string;
   exercise: NotebookExercise;
   expiresAt: number;
+}
+
+/** An accepted attempt is a user message in the exercise conversation. */
+export interface NotebookAttemptReceipt {
+  ok: true;
+  threadId: string;
+  message: { id: string; replyToId?: string };
 }

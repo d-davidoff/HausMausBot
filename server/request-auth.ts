@@ -343,6 +343,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   memberOnly?: boolean;
 }> = [
   { methods: ["POST", "GET", "DELETE"], path: /^\/api\/notebook\/sessions(?:\/[\w-]+(?:\/redeem)?)?$/ },
+  { methods: ["POST"], path: /^\/api\/notebook\/sessions\/[\w-]+\/attempts\/[\w-]+$/ },
   { methods: ["GET"], path: /^\/api\/auth\/session$/ },
   { methods: ["GET"], path: /^\/api\/notifications$/ },
   { methods: ["POST"], path: /^\/api\/notifications\/read-all$/ },

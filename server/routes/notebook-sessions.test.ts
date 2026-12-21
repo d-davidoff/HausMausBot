@@ -43,3 +43,25 @@ it("uses the signed-in email to distinguish administrators and matches a member 
   expect(notebookMember(member("a"), () => true)).toBeNull();
   expect(notebookMember(member("a", "one@example.com"), () => false)).toBeNull();
 });
+
+it("recognizes the local owner and their paired admin only on a single-owner server", async () => {
+  const { notebookMember } = await import("./notebook-sessions.ts");
+  const own = { admin: null };
+  const local = { kind: "loopback", desktopViewer: true, scopes: ["admin", "client"] } as RequestAuth;
+  const device = (id: string, extra: Record<string, unknown> = {}, scopes = ["admin", "client"]) => ({ kind: "session", via: "cookie", scopes, session: { id, scopes, ...extra } } as unknown as RequestAuth);
+  const member = notebookMember(local, () => true, own);
+  expect(member).toBeTruthy();
+  expect(notebookMember(device("ipad"), () => true, own)).toBe(member);
+  expect(notebookMember(device("ipad"), () => false, own)).toBeNull();
+  expect(notebookMember(device("guest", {}, ["client"]), () => true, own)).toBeNull();
+  expect(notebookMember(device("script", { token: true }), () => true, own)).toBeNull();
+  expect(notebookMember(device("team", { teamRole: "admin" }), () => true, own)).toBeNull();
+  expect(notebookMember(device("ipad"), () => true, null)).toBeNull();
+  expect(notebookMember(local, () => true, null)).toBeNull();
+  expect(notebookMember({ ...local, desktopViewer: undefined } as RequestAuth, () => true, own)).toBeNull();
+  expect(notebookMember({ ...local, trust: "service" } as RequestAuth, () => true, own)).toBeNull();
+  expect(notebookMember(device("admin", { email: "someone@example.org" }), () => true, own)).not.toBe(member);
+  const named = { admin: "owner@example.org" };
+  expect(notebookMember(device("owner", { email: "OWNER@example.org" }), () => true, named)).toBe(member);
+  expect(notebookMember(device("someone", { email: "someone@example.org" }), () => true, named)).not.toBe(member);
+});

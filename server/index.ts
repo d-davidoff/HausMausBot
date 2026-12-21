@@ -63,7 +63,7 @@ import { commandReceipt } from "./commands.ts"; import { moveSavedGrants } from 
 import { buildTurnDigest, coverageForDriver, digestCompletedLate, digestPromptLine, renderDigest, toolEvidence } from "./digest.ts";
 import { appendDecision, bindDecisionRetention, decisionRetentionDays, flushDecisionLog, pruneDecisions, withDecisionActor, type DecisionActor, type DecisionVia } from "./decision-log.ts";
 import { folderToFollow, inMyFolderCwd, validateBotCwd } from "./bot-cwd.ts";
-import { ATTACHMENTS_DIR, attachmentExists, deleteAttachment, deleteAttachments, keptAttachmentNames, offerAttachmentClear, saveAudio, saveImage } from "./attachments.ts"; import { attachmentReferences } from "./attachment-references.ts";
+import { ATTACHMENTS_DIR, attachmentExists, deleteAttachment, deleteAttachments, keptAttachmentNames, offerAttachmentClear, saveAudio, saveImage, saveImageUpload } from "./attachments.ts"; import { attachmentReferences } from "./attachment-references.ts";
 import {
   messageAttachmentName,
   messageFileRoots,
@@ -244,6 +244,8 @@ import { createChiefNotices, failedRequester, retriedMessage } from "./host/chie
 import { createHandoffTicks } from "./handoff-ticks.ts"; import { IDLE_HTTP_SERVER } from "./due-timer.ts";
 import { personOf, promptWithReply, replyExcerpt, replyTargetIn, speakerOf, transcriptText, type PersonName, type ReplyTarget } from "./replies.ts";
 import { createNotebookSessionRoutes, notebookMember } from "./routes/notebook-sessions.ts";
+import { notebookUploadId } from "./notebook-image.ts";
+import { requireNotebookImageInput } from "./notebook-image-route.ts";
 import type { DataContext } from "./data-context.ts";
 import { promptWithDataContext } from "../shared/data-context.ts";
 import { admit, engineAcceptsImageSteer, roomTurnHolds } from "./admission.ts";
@@ -266,6 +268,7 @@ import {
   type ChannelQueueItem,
 } from "./channel-queue.ts"; import { copyRoomPick, pointedResponders, roomPickBots, takeRoomPick, undeliveredPickBots, type RoomPick } from "./room-pointed.ts";
 import {
+  acceptedSendMatch,
   sendFingerprint,
   SendSequencer,
 } from "./send-idempotency.ts";
@@ -11839,7 +11842,7 @@ ROUTES.push(createBotPresetRoutes({ presets: presetStore, orgStatuses: orgInstal
 ROUTES.push(createSharedComputerRoutes({ enabled: (auth) => lendingEnabled() || (ownerLends() && ownHome.owner(auth)), computers: sharedComputers, sessionLive: (id) => sessions.isLive(id), endSession: (id) => { sessions.revoke(id); }, environmentId: ENVIRONMENT_ID,
   cloudHomeLender: CLOUD_HOME ? CLOUD_HOME_LENDER : null, principal: sessionLendingPrincipal, personKey: (session) => lendingPersonKey(session, ownHome.ownServer()), power: () => cloudPower, links: CLOUD_HOME ? deviceLinks : null, upgrades, asks: computerAsks?.asks ?? null, answerer: cardAnswererFor }));
 ROUTES.push(createNotebookSessionRoutes({
-  member: (auth) => notebookMember(auth, (id) => sessions.isLive(id)),
+  member: (auth) => notebookMember(auth, (id) => sessions.isLive(id), ownHome.ownServer()),
   exercise: (auth, target) => {
     const bot = store.bot(target.botId);
     const task = store.taskByThread(target.botId, target.threadId);
@@ -11847,6 +11850,28 @@ ROUTES.push(createNotebookSessionRoutes({
     const message = store.activePath(target.threadId).find((row) => row.id === target.messageId);
     if (!message || message.role !== "bot" || message.kind !== "text") return null;
     return { ...target, label: bot.name, preview: replyExcerpt(message.text ?? "", 900) };
+  },
+  submit: async (auth, session, attemptId, image, current) => {
+    const { botId, threadId, messageId } = session.exercise;
+    const uploadId = notebookUploadId(session.memberId, threadId, attemptId, image);
+    const path = join(ATTACHMENTS_DIR, `${uploadId}.png`);
+    const text = `Please check my handwritten work for the exercise I replied to. If it is correct, tell me. Otherwise, give a brief hint about the first mistake. If you cannot read something, ask me to clarify.\n\n<attached-image path="${escapeAttribute(path)}" name="notebook.png" />`;
+    const previous = acceptedSendMatch(store.messagesFor(threadId), attemptId, text, messageId);
+    if (previous.kind === "conflict") throw Object.assign(new Error("Attempt ID was already used for different work"), { status: 409 });
+    if (previous.kind === "match") return { ok: true, threadId, message: previous.message };
+    await saveImageUpload(image, "image/png", uploadId);
+    if (!current()) throw Object.assign(new Error("Notebook session unavailable"), { status: 404 });
+    const replyTo = resolveReplyTarget(threadId, messageId);
+    if (!replyTo) throw Object.assign(new Error("Exercise unavailable"), { status: 404 });
+    const sender = messageSender(auth), trigger = usageTriggerFor(auth);
+    return acceptDirectSend({ botId, threadId, text, sendId: attemptId, replyTo, sender, trigger, personPresent: true }, async (bot) => {
+      if (!current()) throw Object.assign(new Error("Notebook session unavailable"), { status: 404 });
+      const task = store.taskByThread(botId, threadId), profile = store.bot(botId);
+      if (!task || !profile) throw Object.assign(new Error("Exercise unavailable"), { status: 404 });
+      requireNotebookImageInput(bot, task, imageRouteTurnHost, approvalModeFor(bot));
+      const message = await startTurn(botId, text, { threadId, replyTo, sendId: attemptId, sender, trigger });
+      return { ok: true as const, threadId, message };
+    });
   },
 }));
 // `routines` is assigned at boot, so it is read per request.

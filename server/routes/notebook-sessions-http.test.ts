@@ -5,6 +5,7 @@ import { json, readBody } from "../harness/http.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { createNotebookSessionRoutes, notebookMember } from "./notebook-sessions.ts";
 import { dispatchRoutes } from "./table.ts";
+import type { NotebookInvitation } from "../../shared/notebook-session.ts";
 
 describe("notebook session HTTP routes", () => {
   it("validates input and protects redemption, inspection and revocation", async () => {
@@ -31,7 +32,7 @@ describe("notebook session HTTP routes", () => {
       expect((await post(base, { botId: "bot", threadId: "latin", messageId: "m1" })).status).toBe(404);
       const created = await post(base, { botId: "bot", threadId: "math", messageId: "m1" });
       expect(created.headers.get("cache-control")).toBe("no-store");
-      const invite = await created.json();
+      const invite = await created.json() as NotebookInvitation;
       expect((await post(`${base}/redeem`, { invitation: invite.invitation }, "bob@example.com")).status).toBe(404);
       expect((await post(`${base}/redeem`, { invitation: invite.invitation })).status).toBe(200);
       expect((await post(`${base}/redeem`, { invitation: invite.invitation })).status).toBe(404);
