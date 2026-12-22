@@ -49,6 +49,7 @@ Use only mapped, tested commands:
 
 - [The headless command line](headless-cli.md)
 - [Chat turns](chat-turns.md)
+- [Notebook handoff and retries](notebook.md)
 - [Queued webhooks and Python workers](automation-queues.md)
 - [Browser WebSocket delivery and the SSE fallback](websocket-browser.md)
 - [OpenAI reply readout](openai-readout.md)
