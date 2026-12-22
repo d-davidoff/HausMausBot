@@ -2,7 +2,8 @@
 // Browsers never get loopback trust: a page a bot opens is a browser on this machine too.
 import type { IncomingHttpHeaders, IncomingMessage } from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import { isIP } from "node:net";
+import { isLoopbackHost } from "./loopback-host.ts";
+export { isLoopbackHost } from "./loopback-host.ts";
 import { normalizeClientPlatform, type SessionClientPlatform } from "../shared/session-device.ts";
 import type { SessionEndCode } from "../shared/session-end.ts";
 
@@ -133,30 +134,6 @@ function loopbackTrust(input: Parameters<typeof resolveLoopbackTrust>[0]): { tru
   }
   if (input.hostedWorkspace) return { trust: "service", reason: "hosted workspace" };
   return { trust: "owner", reason: "self-hosted default" };
-}
-
-export function isLoopbackHost(host: string | undefined): boolean {
-  if (!host) return false;
-  const value = host.trim().toLowerCase();
-  if (!value) return false;
-
-  let hostname = value;
-  if (value.startsWith("[")) {
-    const close = value.indexOf("]");
-    if (close < 0 || (value.length > close + 1 && !/^:\d+$/.test(value.slice(close + 1)))) return false;
-    hostname = value.slice(1, close);
-  } else {
-    const firstColon = value.indexOf(":");
-    const lastColon = value.lastIndexOf(":");
-    if (firstColon >= 0 && firstColon === lastColon) {
-      if (!/^\d+$/.test(value.slice(firstColon + 1))) return false;
-      hostname = value.slice(0, firstColon);
-    }
-  }
-
-  if (hostname === "localhost" || hostname === "localhost.") return true;
-  if (isIP(hostname) === 4) return hostname.startsWith("127.");
-  return hostname === "::1" || hostname === "0:0:0:0:0:0:0:1";
 }
 
 /** Browsers send Sec-Fetch-Site and Sec-Fetch-Dest on every request to a loopback address and Origin on every WebSocket
