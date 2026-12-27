@@ -9,6 +9,7 @@ import { removeTempDir } from "./cleanup.ts";
 
 export default (project: TestProject) => {
   const folder = fileURLToPath(new URL(`../../dist-server-tests-${process.pid}`, import.meta.url));
+  execFileSync(process.execPath, [fileURLToPath(new URL("../../scripts/build-ui-plugins.mjs", import.meta.url))], { stdio: "pipe" });
   execFileSync(process.execPath, [fileURLToPath(new URL("../../scripts/bundle-server.mjs", import.meta.url)), basename(folder)], { stdio: "pipe" });
   project.provide("serverBundle", join(folder, "index.js"));
   return () => removeTempDir(folder);
