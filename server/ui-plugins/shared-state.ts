@@ -32,6 +32,15 @@ export function openSharedPluginState(path = ":memory:") {
     compareAndSet(pluginId: string, key: string, version: number, value: unknown) {
       return this.compareAndSetMany(pluginId, [{ key, version, value }]);
     },
+    delete(pluginId: string, key: string) {
+      if (!validKey(key)) return error(400, "Invalid shared state key.");
+      const bucket = { ...plugins[pluginId] };
+      delete bucket[key];
+      const next = { ...plugins, [pluginId]: bucket };
+      file?.write(`${JSON.stringify({ version: 1, plugins: next }, null, 2)}\n`);
+      plugins = next;
+      return { ok: true as const };
+    },
     compareAndSetMany(pluginId: string, changes: Change[]) {
       if (!Array.isArray(changes) || changes.length < 1 || changes.length > 200) return error(400, "Invalid shared state changes.");
       const bucket = { ...plugins[pluginId] };

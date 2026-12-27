@@ -58,3 +58,15 @@ export async function completeChallenge(challenge: Challenge, date: string, comp
   versions.set(key, version + 1);
   return updated;
 }
+
+export async function removeChallenge(challenge: Challenge): Promise<void> {
+  const key = PREFIX + challenge.id;
+  await call({ action: "delete", key });
+  versions.delete(key);
+}
+
+export async function restoreChallenge(challenge: Challenge): Promise<void> {
+  const key = PREFIX + challenge.id;
+  await call({ action: "compare-and-set", key, version: 0, value: challenge });
+  versions.set(key, 1);
+}

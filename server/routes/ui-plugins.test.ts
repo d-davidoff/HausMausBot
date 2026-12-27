@@ -182,6 +182,8 @@ describe("ui plugins routes", () => {
     const anotherUser = { kind: "session", scopes: ["client"], session: { userId: "someone-else" } } as unknown as RequestAuth;
     expect(await call("POST", "/api/bots/bot-2/ui-plugins/home-exercise/rpc", request({ action: "get", key: "challenge:1" }), anotherUser)).toMatchObject({ status: 200, body: { value: { count: 1 }, version: 1 } });
     expect(await call("POST", path, request({ action: "compare-and-set", key: "challenge:1", version: 0, value: { count: 2 } }))).toMatchObject({ status: 409 });
+    expect(await call("POST", path, request({ action: "delete", key: "challenge:1" }))).toMatchObject({ status: 200 });
+    expect(await call("POST", path, request({ action: "get", key: "challenge:1" }))).toMatchObject({ status: 200, body: { version: 0 } });
     expect(await call("POST", "/api/bots/bot-1/ui-plugins/other/rpc", request({ action: "list" }))).toMatchObject({ status: 200, body: { entries: [] } });
     expect(await call("POST", "/api/bots/bot-1/ui-plugins/denied/rpc", request({ action: "list" }))).toMatchObject({ status: 403 });
     expect(await call("POST", "/api/bots/bot-3/ui-plugins/home-exercise/rpc", request({ action: "list" }))).toMatchObject({ status: 403 });

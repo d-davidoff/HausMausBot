@@ -15,7 +15,8 @@ the build fails if either is missing.
   shared across bots. `sharedState.request({ action: "list" })` returns entries
   with `key`, `value` and `version`; `get` takes a key and returns version `0`
   when absent. `compare-and-set` takes `key`, `version` and `value` and fails
-  with a conflict if another writer changed the entry. `compare-and-set-many`
+  with a conflict if another writer changed the entry. `delete` removes the
+  entry for a key. `compare-and-set-many`
   takes a `changes` array of those fields and commits all or none. Values are
   JSON, at most 64 KiB each, with at most 200 keys and 700,000 bytes per plugin.
 - `network.fetchDomains` lists exact HTTPS origins for `network.read(urls)`.

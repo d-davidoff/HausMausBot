@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Play } from "lucide-react";
-import { listChallenges, createChallenge, completeChallenge } from "./challenge-store.ts";
+import { Check, Play, X } from "lucide-react";
+import { listChallenges, createChallenge, completeChallenge, removeChallenge, restoreChallenge } from "./challenge-store.ts";
 import { addDays, dayInZone, type Challenge } from "./challenges.ts";
 import { exerciseVideo } from "./links.ts";
 import { loadVideoPreviews } from "./previews.ts";
@@ -21,6 +21,12 @@ export function Challenges({ selection, previews, previewsLoaded, saved, onCance
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
+  const [removed, setRemoved] = useState<Challenge | null>(null);
+  useEffect(() => {
+    if (!removed || busy) return;
+    const timeout = window.setTimeout(() => setRemoved(null), 8_000);
+    return () => window.clearTimeout(timeout);
+  }, [removed, busy]);
   const [clock, setClock] = useState(() => Date.now());
   const [extraPreviews, setExtraPreviews] = useState<Record<string, string>>({});
   const previewRequests = useRef(new Set<string>());
@@ -66,8 +72,26 @@ export function Challenges({ selection, previews, previewsLoaded, saved, onCance
     } catch { await refresh(); setError("Couldn't update the challenge. Try again."); }
     finally { setBusy(""); setClock(Date.now()); }
   };
+  const remove = async (challenge: Challenge) => {
+    setBusy(challenge.id); setError("");
+    try {
+      await removeChallenge(challenge);
+      setChallenges((current) => current.filter((item) => item.id !== challenge.id));
+      setRemoved(challenge);
+    } catch { await refresh(); setError("Couldn't remove the challenge. Try again."); }
+    finally { setBusy(""); }
+  };
+  const undoRemove = async (challenge: Challenge) => {
+    setBusy(challenge.id); setError("");
+    try {
+      await restoreChallenge(challenge);
+      setChallenges((current) => [challenge, ...current]);
+      setRemoved(null);
+    } catch { await refresh(); setError("Couldn't restore the challenge. Try again."); }
+    finally { setBusy(""); }
+  };
+  if (!selection && !removed && !loading && !error && challenges.length === 0) return null;
   return <section aria-label="Challenges" className="flex flex-col gap-3">
-    <h2 className="text-[15px] font-semibold">Challenges</h2>
     {selection && <div role="dialog" aria-modal="true" aria-label="Create challenge" className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-app p-4" onKeyDown={(event) => {
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onCancel(); return; }
       if (event.key !== "Tab") return;
@@ -79,9 +103,9 @@ export function Challenges({ selection, previews, previewsLoaded, saved, onCance
     }}>
       <div className="w-full max-w-3xl"><ChallengeForm key={selection.video.url} headingRef={formHeading} selection={selection} onCancel={onCancel} onCreated={(challenge) => { setChallenges((current) => [challenge, ...current.filter((item) => item.id !== challenge.id)]); onCreated(); }} /></div>
     </div>}
+    {removed && <div role="status" className="flex items-center gap-2 text-[13px] text-ink-secondary">Challenge removed.<button type="button" className={button} disabled={!!busy} onClick={() => void undoRemove(removed)}>Undo</button></div>}
     {loading && <p role="status" className="text-[13px] text-ink-secondary">Loading challenges…</p>}
     {error && <div role="alert" className="flex flex-wrap items-center gap-2 text-[13px] text-danger">{error}<button type="button" className={button} onClick={() => void refresh(true)}>Try again</button></div>}
-    {!loading && !error && challenges.length === 0 && <p className="text-[13px] text-ink-secondary">Choose a video below to start a challenge.</p>}
     <ul className="flex flex-col gap-3">{challenges.map((challenge) => {
       const today = dayInZone(challenge.timeZone, new Date(clock));
       const active = today >= challenge.startDate && today < addDays(challenge.startDate, challenge.days);
@@ -89,39 +113,42 @@ export function Challenges({ selection, previews, previewsLoaded, saved, onCance
       const savedVideo = saved.find((item) => item.url === challenge.videoUrl);
       const playDetails = { title: challenge.videoTitle, ...(savedVideo ? { saved: savedVideo } : {}) };
       const thumbnail = previews[challenge.videoUrl]?.thumbnail || savedVideo?.thumbnail || extraPreviews[challenge.videoUrl];
-      return <li key={challenge.id} className="flex items-center gap-3 rounded-xl border border-hairline p-3 sm:gap-4 sm:p-4">
+      return <li key={challenge.id} className="relative flex min-h-36 items-center gap-3 rounded-xl border border-hairline p-3 sm:gap-4 sm:p-4">
         {video ? <button type="button" aria-label={`Play video: ${challenge.videoTitle}`} className="w-20 shrink-0 cursor-pointer overflow-hidden rounded-lg border border-hairline focus-visible:outline-2 focus-visible:outline-focus sm:w-28" onClick={() => onPlay(video, playDetails)}><Thumbnail src={thumbnail} /></button> : <div className="w-20 shrink-0 overflow-hidden rounded-lg sm:w-28"><Thumbnail src={thumbnail} /></div>}
         <div className="flex min-w-0 flex-1 flex-col gap-3">
-          <h3 className="line-clamp-2 text-[14px] font-semibold" title={challenge.videoTitle}>{challenge.videoTitle}</h3>
-          <ol aria-label={`Day-by-day progress for ${challenge.videoTitle}`} className="flex max-w-full items-center gap-3 overflow-x-auto pb-1">{Array.from({ length: challenge.days }, (_, index) => {
-            const date = addDays(challenge.startDate, index);
-            const done = challenge.completedDates.includes(date);
-            const future = date > today;
-            const isToday = date === today;
-            const label = `Day ${index + 1} · ${date}${isToday ? " · Today" : ""} · ${future ? "Upcoming" : done ? "Complete" : "Incomplete"}`;
-            const style = future
-              ? "cursor-default border border-hairline bg-inset text-ink-secondary"
-              : done
-                ? `cursor-pointer ${isToday ? "border-2 border-success" : "border border-success/50"} bg-success/15 text-success`
-                : isToday
-                  ? "cursor-pointer border-2 border-accent bg-accent/10 font-semibold text-accent-text hover:bg-accent/20"
-                  : "cursor-pointer border border-danger/50 bg-danger/15 text-danger";
-            return <li key={date} className="shrink-0"><button type="button" aria-label={label} aria-pressed={future ? undefined : done} title={label} disabled={future || !!busy} onClick={() => void complete(challenge, date, !done)} className={`grid size-9 place-items-center rounded-full text-[13px] font-medium focus-visible:outline-2 focus-visible:outline-focus ${!future && busy ? "opacity-50" : ""} ${style}`}>
-              {!future && done ? <Check size={16} aria-hidden="true" /> : index + 1}
-            </button></li>;
-          })}</ol>
+          <h3 className="line-clamp-2 pe-9 text-[14px] font-semibold" title={challenge.videoTitle}>{challenge.videoTitle}</h3>
+          <div className="flex min-w-0 items-center gap-3">
+            <ol aria-label={`Day-by-day progress for ${challenge.videoTitle}`} className="flex min-w-0 flex-1 items-center gap-3 overflow-x-auto py-1">{Array.from({ length: challenge.days }, (_, index) => {
+              const date = addDays(challenge.startDate, index);
+              const done = challenge.completedDates.includes(date);
+              const future = date > today;
+              const isToday = date === today;
+              const label = `Day ${index + 1} · ${date}${isToday ? " · Today" : ""} · ${future ? "Upcoming" : done ? "Complete" : "Incomplete"}`;
+              const style = future
+                ? "cursor-default border border-hairline bg-inset text-ink-secondary"
+                : done
+                  ? `cursor-pointer ${isToday ? "border-2 border-success" : "border border-success/50"} bg-success/15 text-success`
+                  : isToday
+                    ? "cursor-pointer border-2 border-accent bg-accent/10 font-semibold text-accent-text hover:bg-accent/20"
+                    : "cursor-pointer border border-danger/50 bg-danger/15 text-danger";
+              return <li key={date} className="shrink-0"><button type="button" aria-label={label} aria-pressed={future ? undefined : done} title={label} disabled={future || !!busy} onClick={() => void complete(challenge, date, !done)} className={`grid size-9 place-items-center rounded-full text-[13px] font-medium focus-visible:outline-2 focus-visible:outline-focus ${!future && busy ? "opacity-50" : ""} ${style}`}>
+                {!future && done ? <Check size={16} aria-hidden="true" /> : index + 1}
+              </button></li>;
+            })}</ol>
+          {video && <button
+            type="button"
+            aria-label={active ? `Start session · ${challenge.sessionMinutes} min` : `Play video: ${challenge.videoTitle}`}
+            title={active ? `Start session · ${challenge.sessionMinutes} min` : "Play video"}
+            onClick={() => active ? onStart(video, challenge.sessionMinutes, playDetails) : onPlay(video, playDetails)}
+            className={active
+              ? "grid size-12 shrink-0 cursor-pointer place-items-center rounded-full border-2 border-accent/50 bg-accent/15 text-accent-text transition hover:bg-accent/25 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none sm:size-14"
+              : "grid size-12 shrink-0 cursor-pointer place-items-center rounded-full border border-hairline bg-raised text-ink transition hover:bg-ink/[0.06] active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none sm:size-14"}
+          >
+            <Play size={22} aria-hidden="true" fill={active ? "currentColor" : "none"} className="ms-0.5" />
+          </button>}
+          </div>
         </div>
-        {video && <button
-          type="button"
-          aria-label={active ? `Start session · ${challenge.sessionMinutes} min` : `Play video: ${challenge.videoTitle}`}
-          title={active ? `Start session · ${challenge.sessionMinutes} min` : "Play video"}
-          onClick={() => active ? onStart(video, challenge.sessionMinutes, playDetails) : onPlay(video, playDetails)}
-          className={active
-            ? "grid size-12 shrink-0 cursor-pointer place-items-center rounded-full border-2 border-accent/50 bg-accent/15 text-accent-text transition hover:bg-accent/25 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none sm:size-14"
-            : "grid size-12 shrink-0 cursor-pointer place-items-center rounded-full border border-hairline bg-raised text-ink transition hover:bg-ink/[0.06] active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none sm:size-14"}
-        >
-          <Play size={22} aria-hidden="true" fill={active ? "currentColor" : "none"} className="ms-0.5" />
-        </button>}
+        <button type="button" aria-label={`Remove challenge: ${challenge.videoTitle}`} title="Remove challenge" disabled={!!busy} onClick={() => void remove(challenge)} className="absolute end-2 top-2 grid size-9 cursor-pointer place-items-center rounded-lg text-ink-secondary hover:bg-ink/[0.06] focus-visible:outline-2 focus-visible:outline-focus disabled:cursor-default disabled:opacity-50"><X size={16} aria-hidden="true" /></button>
       </li>;
     })}</ul>
   </section>;

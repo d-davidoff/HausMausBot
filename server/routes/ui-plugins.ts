@@ -208,6 +208,10 @@ export function createUiPluginsRoutes(deps: {
           const result = deps.sharedState.get(pluginId, params.key);
           return result.ok ? json(res, 200, { version: result.version, ...(result.value === undefined ? {} : { value: result.value }) }) : json(res, result.status, { error: { code: RPC_HOST_REFUSED, message: result.error } });
         }
+        if (action === "delete") {
+          const result = deps.sharedState.delete(pluginId, params.key);
+          return result.ok ? json(res, 200, {}) : json(res, result.status, { error: { code: RPC_HOST_REFUSED, message: result.error } });
+        }
         if (action !== "compare-and-set" || !Number.isSafeInteger(params.version) || Number(params.version) < 0 || params.value === undefined) return json(res, 400, { error: { code: RPC_INVALID_PARAMS, message: "A version and value are required." } });
         const result = deps.sharedState.compareAndSet(pluginId, params.key, params.version as number, params.value);
         return result.ok ? json(res, 200, {}) : json(res, result.status, { error: { code: RPC_HOST_REFUSED, message: result.error } });

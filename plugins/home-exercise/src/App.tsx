@@ -119,12 +119,6 @@ export function App() {
 
   return (
     <main className="mx-auto flex max-w-5xl flex-col gap-6 p-4 sm:p-6">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="text-[20px] font-semibold leading-[26px] text-ink">Home Exercise</h1>
-        </div>
-      </header>
-
       <section aria-label="Session timer" className="flex flex-wrap items-center gap-3 rounded-xl border border-hairline p-4">
         <Timer size={16} aria-hidden="true" className="text-ink-secondary" />
         <span className="text-[13px] font-medium">Session</span>
@@ -150,6 +144,10 @@ export function App() {
         {!adding && <button type="button" className={`${button} ms-auto !min-w-9 !px-2`} aria-label="Add video" title="Add video" disabled={libraryLoading || !!libraryError} onClick={() => setAdding(true)}><Plus size={16} aria-hidden="true" /></button>}
       </section>
 
+      {adding && <AddVideo existing={saved} onCancel={() => setAdding(false)} onSave={async (video) => {
+        await saveVideo(video); setSaved((current) => [video, ...current]); setAdding(false); setRemoved(null);
+      }} />}
+
       {error && <div role="alert" className="flex flex-wrap items-center gap-3 text-[13px] text-danger">
         <span>{error}</span>
         {failedUrl && <button type="button" className={button} onClick={() => void openExternal(failedUrl).catch(() => setError("Couldn't open the video. Try again."))}>Open video on its platform</button>}
@@ -160,34 +158,24 @@ export function App() {
         {playerFallback.saved && <button type="button" className={button} onClick={() => { void remove(playerFallback.saved!); setPlayerFallback(null); }}>Remove video</button>}
       </div>}
       <Challenges selection={selection} previews={previews} previewsLoaded={previewsLoaded} saved={saved} onCancel={() => closeChallenge(true)} onCreated={() => closeChallenge()} onPlay={play} onStart={(video, minutes, details) => { setDuration(minutes); setSecondsLeft(minutes * 60); setComplete(false); setEndsAt(Date.now() + minutes * 60_000); play(video, details); }} />
-      <section aria-label="My videos" className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-[15px] font-semibold">My videos</h2>
-        </div>
+      {(libraryLoading || libraryError || removed || saved.length > 0) && <section aria-label="My videos" className="flex flex-col gap-3">
         {libraryLoading && <p role="status" className="text-[13px] text-ink-secondary">Loading your videos…</p>}
         {libraryError && <div role="alert" className="flex flex-wrap items-center gap-2 text-[13px] text-danger"><span>{libraryError}</span><button type="button" className={button} onClick={() => void refreshLibrary()}>Try again</button></div>}
-        {adding && <AddVideo existing={saved} onCancel={() => setAdding(false)} onSave={async (video) => {
-          await saveVideo(video); setSaved((current) => [video, ...current]); setAdding(false); setRemoved(null);
-        }} />}
-        {!libraryLoading && !libraryError && saved.length === 0 && !adding && <p className="text-[13px] text-ink-secondary">Add an Instagram or Facebook video to keep it here.</p>}
         {removed && <div role="status" className="flex items-center gap-2 text-[13px] text-ink-secondary">Video removed.
           <button type="button" disabled={!!busyUrl} className={button} onClick={() => {
             setBusyUrl(removed.url);
             void saveVideo(removed).then(() => { setSaved((current) => [removed, ...current]); setRemoved(null); }).catch(() => setLibraryError("Couldn't restore the video. Try again.")).finally(() => setBusyUrl(""));
           }}>Undo</button>
         </div>}
-        <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+        <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {saved.map((video) => <li key={video.url}>
             <VideoTile video={asExerciseVideo(video)} title={video.title} thumbnail={previews[video.url]?.thumbnail || video.thumbnail} onPlay={(selected) => play(selected, { title: video.title, saved: video })} />
           </li>)}
         </ul>
-      </section>
+      </section>}
 
       <section aria-label="Exercise videos">
-        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-[15px] font-semibold">Starter videos</h2>
-        </div>
-        <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+        <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {videos.map((video) => <li key={video.url}><VideoTile video={video} title={previews[video.url]?.title || video.title} thumbnail={previews[video.url]?.thumbnail} onPlay={(selected) => play(selected, { title: previews[video.url]?.title || video.title })} /></li>)}
         </ul>
       </section>

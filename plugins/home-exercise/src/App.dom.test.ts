@@ -13,8 +13,11 @@ function sharedFixture(initial: Array<Record<string, unknown>> = []) {
     if (params.action === "list") return { entries: [...saved].map(([key, item]) => ({ key, ...item })) };
     const key = params.key as string;
     if (params.action === "get") return saved.get(key) ?? { version: 0 };
+    if (params.action === "delete") { saved.delete(key); return {}; }
+    if ((saved.get(key)?.version ?? 0) !== params.version) throw new Error("Conflict");
     const value = params.value as Record<string, unknown>;
-    saved.set(key, { version: Number(params.version) + 1, value }); return {};
+    const version = Number(params.version) + 1;
+    saved.set(key, { version, value }); return {};
   } };
 }
 
@@ -159,6 +162,13 @@ it("creates a challenge and completes and undoes today's session", async () => {
   expect(container.querySelector('[role="dialog"]')).toBeNull();
   expect(container.querySelector('ol[aria-label^="Day-by-day progress"]')?.children).toHaveLength(7);
   expect(saved.size).toBe(1);
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Add video"]')!.click());
+  const form = container.querySelector("form")!;
+  const session = container.querySelector('section[aria-label="Session timer"]')!;
+  const challenges = container.querySelector('section[aria-label="Challenges"]')!;
+  expect(session.nextElementSibling).toBe(form);
+  expect(form.compareDocumentPosition(challenges) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await act(async () => [...form.querySelectorAll("button")].find((button) => button.textContent === "Cancel")!.click());
   const day = () => container.querySelector<HTMLButtonElement>('ol[aria-label^="Day-by-day progress"] button')!;
   expect(day().getAttribute("aria-pressed")).toBe("false");
   await act(async () => day().click());
@@ -232,4 +242,31 @@ it("offers challenge creation when an older player ignores actions", async () =>
   await act(async () => [...container.querySelectorAll("button")].find((item) => item.textContent === "Create challenge")!.click());
   expect(container.querySelector("form")?.textContent).toContain("Create challenge");
   await act(async () => root.unmount()); delete window.mausbot;
+});
+
+it("removes a shared challenge and restores its progress with undo", async () => {
+  vi.useFakeTimers();
+  const challenge = { id: "remove-test", videoUrl: "https://www.instagram.com/reel/example/", videoTitle: "Exercise", startDate: "2026-03-28", days: 3, sessionMinutes: 10, timeZone: "Europe/Berlin", completedDates: ["2026-03-28"] };
+  const shared = sharedFixture([challenge]);
+  window.mausbot = { sharedState: shared, pluginState: { list: async () => ({ entries: [] }) } } as unknown as NonNullable<Window["mausbot"]>;
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => root.render(createElement(App)));
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Remove challenge: Exercise"]')!.click());
+  expect(shared.saved.has("challenge:remove-test")).toBe(false);
+  expect(container.querySelector('button[aria-label="Remove challenge: Exercise"]')).toBeNull();
+  await act(async () => [...container.querySelectorAll("button")].find((button) => button.textContent === "Undo")!.click());
+  expect(shared.saved.get("challenge:remove-test")?.value).toEqual(challenge);
+  expect(container.querySelector('button[aria-label="Remove challenge: Exercise"]')).not.toBeNull();
+  await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Remove challenge: Exercise"]')!.click());
+  await act(async () => vi.advanceTimersByTime(7_999));
+  expect(container.textContent).toContain("Challenge removed.");
+  await act(async () => vi.advanceTimersByTime(1));
+  expect(container.textContent).not.toContain("Challenge removed.");
+  expect(shared.saved.has("challenge:remove-test")).toBe(false);
+  expect(container.querySelector('section[aria-label="Challenges"]')).toBeNull();
+  expect(container.querySelector('section[aria-label="Session timer"]')!.nextElementSibling).toBe(container.querySelector('section[aria-label="Exercise videos"]'));
+  await act(async () => root.unmount());
+  delete window.mausbot;
 });
