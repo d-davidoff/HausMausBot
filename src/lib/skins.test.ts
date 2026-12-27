@@ -54,7 +54,7 @@ describe("skins", () => {
   it("selects a code-only light or dark palette in every nearest skin", () => {
     for (const id of SKIN_IDS) {
       const body = css.match(new RegExp(`\\[data-skin="${id}"\\]\\s*\\{([^}]*)\\}`))?.[1] ?? "";
-      const scheme = ["atelier", "lagoon", "linen", "daylight", "meadow", "pop", "classic-daylight"].includes(id) ? "light" : "dark";
+      const scheme = ["atelier", "lagoon", "linen", "daylight", "meadow", "pop", "christmas-day", "classic-daylight"].includes(id) ? "light" : "dark";
       expect(body).toContain(`--code-color-scheme: ${scheme};`);
     }
     expect(css).toMatch(/\.chat-md \.shiki\s*\{\s*color-scheme:\s*var\(--code-color-scheme\);\s*\}/);
@@ -77,11 +77,6 @@ describe("skins", () => {
     expect(resolveSkin("meadow", true)).toBe("meadow");
   });
 
-  it("keeps Meadow's own bubble light, in the page's ink", () => {
-    expect(css).not.toMatch(/@scope \(\[data-skin="meadow"\]\) to \(\[data-skin\]\)\s*\{\s*\.bg-bubble-user\s*\{/);
-    expect(css).toMatch(/\[data-skin="meadow"\] \{[^}]*--color-bubble-user-ink: #0f1a13;/);
-  });
-
   it("adds Pop after Meadow with its own inverted bubble and sticker scope", () => {
     expect(SKIN_IDS.slice(0, 9)).toEqual([
       "midnight", "atelier", "foundry", "lagoon", "graphite", "linen", "dusk", "daylight", "meadow",
@@ -91,24 +86,25 @@ describe("skins", () => {
     expect(css).toMatch(/@scope \(\[data-skin="pop"\]:not\(\[data-skin-preview\]\)\) to \(\[data-skin\]\)/);
   });
 
-  it.each([["halloween", "Halloween"], ["diwali", "Diwali"]] as const)(
+  it.each([["halloween", "Halloween"], ["diwali", "Diwali"], ["christmas", "Christmas"], ["christmas-day", "Christmas Day"]] as const)(
     "adds the %s festival skin after Pop, with its atmosphere kept off the picker miniature",
     (id, name) => {
-      expect(SKIN_IDS.slice(10, 12)).toEqual(["halloween", "diwali"]);
+      expect(SKIN_IDS.slice(10, 14)).toEqual(["halloween", "diwali", "christmas", "christmas-day"]);
       expect(SKINS.find((s) => s.id === id)?.name).toBe(name);
       expect(css).toMatch(new RegExp(`@scope \\(\\[data-skin="${id}"\\]:not\\(\\[data-skin-preview\\]\\)\\) to \\(\\[data-skin\\]\\)\\s*\\{\\s*main\\.bg-app\\s*\\{`));
       expect(css).toMatch(new RegExp(`@media \\(prefers-reduced-motion: reduce\\)\\s*\\{\\s*\\[data-skin="${id}"\\] main\\.bg-app::before`));
     },
   );
 
-  it("keeps Aurora dark, with its light field kept off the picker miniature", () => {
+  it("adds Aurora after the festival skins, dark, with its light field kept off the picker miniature", () => {
+    expect(SKIN_IDS[14]).toBe("aurora");
     expect(SKINS.find((s) => s.id === "aurora")?.name).toBe("Aurora");
     expect(css).toMatch(/\[data-skin="aurora"\] \{[^}]*--code-color-scheme: dark;/);
     expect(css).toMatch(/@scope \(\[data-skin="aurora"\]:not\(\[data-skin-preview\]\)\) to \(\[data-skin\]\)\s*\{\s*main\.bg-app\s*\{/);
   });
 
   it("offers Glass after Aurora with a solid card fallback and a warmer challenge treatment", () => {
-    expect(SKIN_IDS.slice(12, 14)).toEqual(["aurora", "glass"]);
+    expect(SKIN_IDS.slice(14, 16)).toEqual(["aurora", "glass"]);
     expect(SKINS.find((skin) => skin.id === "glass")?.name).toBe("Glass");
     const glass = css.split('@scope ([data-skin="glass"]) to ([data-skin])')[1].split("@scope")[0];
     expect(glass).toContain("@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))");

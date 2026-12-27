@@ -30,6 +30,8 @@ import { useAdvancedMode } from "@/lib/interface-mode";
 import { UiInterfaceSetting } from "./bot-panel/UiInterfaceSetting";
 import { BotPanel } from "./bot-panel/PanelShell";
 import { LivesOnLine } from "./LivesOn";
+import { TeamBotPanel } from "./team/BotPanel";
+import { useTeamShell } from "@/lib/team-shell";
 import { LibraryTab } from "./bot-panel/LibraryTab";
 import { BOT_PANEL_ID, sidePanelCls, useSidePanelLeave } from "./bot-panel/side-panel";
 import { edgeShown, readEdgePull } from "@/lib/edge-pull";
@@ -76,6 +78,7 @@ export function BotSettingsDialog({ bot, overlay = false }: {
   const teamName = useTeamName();
   const showsVault = useShowsBotVault();
   const placed = isPlaceId(bot.id);
+  const shell = useTeamShell() && !placed;
   const sections = BOT_SECTIONS
     .filter((entry) => entry.id !== "slack" || slackUrl !== null)
     .filter((entry) => entry.id !== "visibility" || (!window.ogb && ownerOrAdmin === true && !teamName))
@@ -222,9 +225,12 @@ export function BotSettingsDialog({ bot, overlay = false }: {
         role="dialog"
         aria-labelledby="bot-settings-title"
         tabIndex={-1}
-        className={sidePanelCls(overlay, simpleView ? "bot" : "advanced")}
+        data-bot-column={shell ? "" : undefined}
+        className={sidePanelCls(overlay, shell ? "team" : simpleView ? "bot" : "advanced")}
       >
-        {simpleView ? (
+        {shell ? (
+          <TeamBotPanel key={bot.id} bot={bot} derived={derived} linkedSection={linkedSection} onClose={() => dispatch({ type: "toggleSettings", open: false })} />
+        ) : simpleView ? (
           <BotPanel
             key={bot.id}
             bot={bot}

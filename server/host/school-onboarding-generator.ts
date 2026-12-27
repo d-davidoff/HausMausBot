@@ -696,10 +696,11 @@ export function createSchoolPromptTextCaller(deps: SchoolPromptCallerDeps) {
     if (!call) {
       throw new Error("Connected AI model does not support one-shot text generation.");
     }
+    const useSmallModelFallback = !instance.generateText && Boolean(deps.smallModelFallback);
     return call.call(instance, input.prompt, {
       signal: input.signal,
       timeoutMs: input.timeoutMs,
-      model: input.model.model,
+      ...(useSmallModelFallback ? {} : { model: input.model.model }),
       ...(input.threadId ? { threadId: input.threadId } : {}),
       ...(deps.smallModelFallback ? { fallback: deps.smallModelFallback(input.model.instanceId, input.model.model) } : {}),
       checkModel: (resolvedModel) => {

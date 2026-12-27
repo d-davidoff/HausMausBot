@@ -32,6 +32,7 @@ export type BotUpdatePatch = Partial<
     | "voice"
     | "liveVoice"
     | "voiceNotes"
+    | "mayCallPhone"
     | "voiceNoteEveryReply"
     | "xResearch"
     | "teamFilesEdit"

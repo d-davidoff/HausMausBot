@@ -25,7 +25,7 @@ import { WIDGET_COMPACT_BELOW, widgetActionUrl, widgetThreadTarget, WidgetButton
 import { kids } from "./widget-style";
 import { newWidgetSendId, sendWidgetAction, type WidgetSendResult } from "./widget-send";
 
-const WIDTH: Record<string, string> = { sm: "max-w-[360px]", md: "max-w-[440px]", lg: "max-w-[600px]", full: "max-w-[600px]" };
+const WIDTH: Record<string, string> = { sm: "max-w-[360px]", md: "max-w-[440px]", lg: "max-w-[600px] team-look:max-w-[560px]", full: "max-w-[600px] team-look:max-w-[560px]" };
 const SURFACE = "w-full overflow-hidden rounded-2xl bg-composer ring-1 ring-composer-ring transition-opacity";
 const SENT_MS = 1600;
 
@@ -42,7 +42,7 @@ function isEmpty(field: WidgetField, values: WidgetValues, other: WidgetOther): 
 }
 
 /** `viewOnly`: shown in a room, where a press would speak for everyone; links and thread jumps still open. */
-export function WidgetMessage({ botId, threadId, message, viewOnly }: { botId: string; threadId?: string; message: Message; viewOnly?: boolean }) {
+export function WidgetMessage({ botId, groupId, threadId, message, viewOnly }: { botId: string; groupId?: string; threadId?: string; message: Message; viewOnly?: boolean }) {
   const store = useStoreRef();
   const simple = !useAdvancedMode();
   const schoolEnabled = useStoreSelector((state) => schoolExperienceEnabled(state.config));
@@ -73,6 +73,7 @@ export function WidgetMessage({ botId, threadId, message, viewOnly }: { botId: s
     <WidgetCard
       key={payload.rev ?? 0}
       botId={botId}
+      groupId={groupId}
       threadId={threadId}
       messageId={active.id}
       payload={payload}
@@ -85,6 +86,7 @@ export function WidgetMessage({ botId, threadId, message, viewOnly }: { botId: s
 
 function WidgetCard({
   botId,
+  groupId,
   threadId,
   messageId,
   payload,
@@ -93,6 +95,7 @@ function WidgetCard({
   focusOnMountRef,
 }: {
   botId: string;
+  groupId?: string;
   threadId?: string;
   messageId: string;
   payload: WidgetPayload;
@@ -215,7 +218,7 @@ function WidgetCard({
     // Pending bot settings save before the press starts a turn; if that save fails, nothing is posted.
     const saved: Promise<unknown> = Promise.resolve().then(() => flushBotPatches(botId));
     const unsaved = (): WidgetSendResult => ({ ok: false, refused: false });
-    void saved.then(() => sendWidgetAction({ botId, threadId, messageId, ref, rev: payload.rev ?? 0, values: sending, other: sendingOther, sendId }), unsaved).then((result) => {
+    void saved.then(() => sendWidgetAction({ botId, groupId, threadId, messageId, ref, rev: payload.rev ?? 0, values: sending, other: sendingOther, sendId }), unsaved).then((result) => {
       if (sequence !== sendSequence.current) return;
       sendingNow.current = false;
       if (!mounted.current) return;

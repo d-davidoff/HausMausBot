@@ -42,6 +42,8 @@ export const SKIN_IDS = [
   "pop",
   "halloween",
   "diwali",
+  "christmas",
+  "christmas-day",
   "aurora",
   "glass",
   "classic-daylight",
