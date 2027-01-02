@@ -49,7 +49,7 @@ interface CompactionInstance {
   instanceId: string;
   driverKind: string;
   models?: ModelCatalog;
-  adapter: { capabilities: { contextReading?: "meter"; nativeCompaction?: boolean } };
+  adapter: { capabilities: { contextReading?: "meter"; nativeCompaction?: boolean; manualCompaction?: boolean } };
 }
 
 export interface CompactConversationInput {
@@ -59,7 +59,7 @@ export interface CompactConversationInput {
 
 export interface ConversationCompactionDeps {
   store: Pick<Store, "taskByThread" | "activePath" | "patchTask" | "appendMessage">;
-  context(): { autoCompact?: boolean; compactAt?: number } | undefined;
+  context(): { autoCompact?: boolean; compactAt?: number; summaryTimeoutMs?: number } | undefined;
   directContext(bot: BotRecord, threadId: string, messages: Message[]): ContextMessage[];
   latestCompaction(messages: readonly Message[]): ({ id: string; firstKeptId?: string } & Record<string, unknown>) | undefined;
   /** Where the engine compacts by itself, in tokens, when OpenMausBot set that point. */
@@ -72,7 +72,7 @@ export interface ConversationCompactionDeps {
   resumesSession(input: CompactConversationInput, session: string): boolean;
   /** The engine instance and model the conversation's next turn would run on now. */
   currentSelection(botId: string, threadId: string): { instanceId: string; model: string | null } | undefined;
-  generateText(botId: string, instance: CompactionInstance): ((prompt: string, options?: { signal?: AbortSignal; threadId?: string }) => Promise<string>) | undefined;
+  generateText(botId: string, instance: CompactionInstance): ((prompt: string, options?: { signal?: AbortSignal; threadId?: string; timeoutMs?: number }) => Promise<string>) | undefined;
   claimIsCurrent(botId: string, generation: string, threadId: string): boolean;
   controllers: Map<string, { generation: string; controller: AbortController }>;
   cancelled(reason: string): Error;
@@ -111,6 +111,7 @@ export function createConversationCompaction(deps: ConversationCompactionDeps) {
       if (!manual) store.patchTask(bot.id, threadId, { contextFloor: floor });
     }
     const engineCompacts = instance.adapter.capabilities.nativeCompaction === true && deps.engineCompactionOn(instance);
+    const engineCompactNow = (engineCompacts || instance.adapter.capabilities.manualCompaction === true) && deps.engineCompactionOn(instance);
     if (!manual && !foldDue({ engineCompacts, configuredCompactAt: settings?.compactAt, contextTokens: measurement?.tokens, estimatedBytes: bytes,
       window, nativeCompactAt: deps.nativeCompactTokens(instance, model), floor, idleFraction: idle ? deps.idleFraction : 1 })) return;
     // A fold that did not shrink the context refills within a few turns and would fold again each time. Say what is
@@ -136,7 +137,7 @@ export function createConversationCompaction(deps: ConversationCompactionDeps) {
     // Someone waits on this summary (not an idle one): the status line says so until every way out below, in the finally.
     let shown = false;
     try {
-      const engine = manual && engineCompacts ? await deps.engineCompact({ botId: bot.id, threadId, instanceId: instance.instanceId }, controller.signal, {
+      const engine = manual && engineCompactNow ? await deps.engineCompact({ botId: bot.id, threadId, instanceId: instance.instanceId }, controller.signal, {
         model, compactAtSet: positive(settings?.compactAt), resumes: (session) => deps.resumesSession(input, session), selectionNow: () => deps.currentSelection(bot.id, threadId),
         current: () => deps.claimIsCurrent(bot.id, generation, threadId),
       }) : "skipped";
@@ -144,7 +145,7 @@ export function createConversationCompaction(deps: ConversationCompactionDeps) {
       if (engine !== "skipped") return;
       if (seededFloor && manual) store.patchTask(bot.id, threadId, { contextFloor: floor });
       if (!idle && deps.summarizing) { shown = true; deps.summarizing(threadId, true); }
-      const summary = await draftSummary(fold.folded, { signal: controller.signal, threadId, generateText: deps.generateText(bot.id, instance) });
+      const summary = await draftSummary(fold.folded, { signal: controller.signal, threadId, timeoutMs: settings?.summaryTimeoutMs, generateText: deps.generateText(bot.id, instance) });
       if (!idle && !deps.claimIsCurrent(bot.id, generation, threadId)) throw deps.cancelled("context summarization stopped");
       controller.signal.throwIfAborted();
       if (prefix !== JSON.stringify(sinceFreshStart(store.activePath(threadId)).slice(0, messages.length))) {

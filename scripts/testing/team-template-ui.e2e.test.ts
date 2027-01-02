@@ -46,7 +46,8 @@ describe("additive template imports in the real renderer", () => {
     const original = await api("/api/bots");
     const chief = original.bots.find((bot: { name: string }) => bot.name === FIXTURE_STARTER_BOT_NAME);
     expect(chief).toMatchObject({ chiefOfStaff: true, managedSections: expect.arrayContaining(["Existing work", "Personal"]) });
-    const withoutReadState = (value: unknown) => JSON.parse(JSON.stringify(value, (key, field) => key === "unread" || key === "lastReadMessageId" ? undefined : field));
+    // Viewing a chat marks it read at any moment; an import must leave everything else as it was.
+    const withoutReadState = (value: unknown) => JSON.parse(JSON.stringify(value, (key, field) => key === "unread" || key === "lastReadMessageId" || key === "asOf" ? undefined : field));
     const transcript = await control("messages", "--bot", info!.botId, "--limit", "10");
     const manifest = { format: "openmaus.team", version: 2, team: { name: "Sales crew", members: [
       { key: "researcher", name: "Lead finder", appearance: { color: "cyan" } },
@@ -77,16 +78,11 @@ describe("additive template imports in the real renderer", () => {
         await click("Add team");
       } else {
         await click("Import…");
-        // A browser chooses a folder through the input's change handler, not the OS picker; a folder holding the legacy team file.
-        await evaluate(`(() => { const input = document.querySelector('[role=dialog] input[type=file]'); const transfer = new DataTransfer(); transfer.items.add(new File([JSON.stringify(window.templateFixture)], 'team.mausteam.json', { type: 'application/json' })); input.files = transfer.files; input.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+        await expect.poll(() => evaluate("Boolean(document.querySelector('[data-import-form] input[type=file]'))")).toBe(true);
+        await evaluate(`(() => { const input = document.querySelector('[data-import-form] input[type=file]'); const transfer = new DataTransfer(); transfer.items.add(new File([JSON.stringify(window.templateFixture)], 'team.mausteam.json', { type: 'application/json' })); input.files = transfer.files; input.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
         await expect.poll(snapshot, { timeout: 10_000 }).toContain("Outreach writer");
-        await expect.poll(() => evaluate(`(() => {
-          const button = document.querySelector('[role=dialog] button[data-import-add]:enabled');
-          if (!button) return false;
-          button.focus();
-          return document.activeElement === button;
-        })()`), { timeout: 10_000 }).toBe(true);
-        await ui("press", "--keys", "Enter");
+        await expect.poll(() => evaluate("Boolean(document.querySelector('[data-import-add]:enabled'))")).toBe(true);
+        await evaluate("document.querySelector('[data-import-add]').click()");
       }
       const section = source === "library" ? "Sales crew" : "Sales crew 2";
       importedSections.push(section);

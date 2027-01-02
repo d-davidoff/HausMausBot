@@ -54,7 +54,11 @@ export function applyBotConnectorAccessPatch(deps: {
       if (!Object.hasOwn(next, key)) delete bot[key];
     }
     Object.assign(bot, next);
-    deps.emit({ type: "bot", botId: bot.id });
+    deps.emit({ type: "bot", botId: bot.id, threadIds: [] });
   }
   return changed;
+}
+
+export function addsAppGrant(keys: string[], bot: BotRecord | null | undefined): boolean {
+  return keys.some(key => key.startsWith("app-tool:") && !bot?.alwaysAllow?.includes(key));
 }

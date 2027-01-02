@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { CircleAlert, X } from "lucide-react";
 import type { Message } from "@/state/store";
 import { useStoreRef } from "@/state/store-ref";
@@ -35,6 +35,12 @@ function labelledFields(node: WidgetNode, into = new Set<string>()): Set<string>
   return into;
 }
 
+const WORDS = new Set(["Text", "Title", "Caption", "Markdown"]);
+const linesOf = (node: WidgetNode): string[] => [...(WORDS.has(node.type) ? [widgetString(node, "value") ?? ""] : []), ...kids(node).flatMap(linesOf)];
+
+/** What outlives a card's change: whether it was pressed here, and whether the keyboard was in it as it went. */
+interface Stay { pressed: boolean; focused: boolean }
+
 function isEmpty(field: WidgetField, values: WidgetValues, other: WidgetOther): boolean {
   if (Object.hasOwn(other, field.name)) return !other[field.name]!.trim();
   const value = values[field.name];
@@ -57,6 +63,8 @@ export function WidgetMessage({ botId, groupId, threadId, message, viewOnly }: {
   const serverCard = (active as { serverCard?: true }).serverCard === true;
   const locale = activeLocale();
   const payload = useMemo(() => (active.widget?.root ? localizedCard(active.widget, serverCard, locale) : active.widget), [active.widget, serverCard, locale]);
+  const stay = useRef<Stay>({ pressed: false, focused: false });
+  const news = useNews(payload, stay);
   if (!schoolEnabled && serverCard && isSchoolOnboardingRoot(payload?.root)) return null;
   if (!payload?.root || typeof payload.root !== "object" || typeof payload.root.type !== "string") {
     return active.text
@@ -68,20 +76,38 @@ export function WidgetMessage({ botId, groupId, threadId, message, viewOnly }: {
     setPatched(next);
     if (threadId && typeof store.dispatch === "function") store.dispatch({ type: "messagePatched", threadId, message: next });
   };
-  // Replacing a widget renumbers node ids, so a new revision remounts the card.
+  // Replacing a widget renumbers node ids, so a new revision remounts the card. Outside it, the live region is there before its words are.
   return (
-    <WidgetCard
-      key={payload.rev ?? 0}
-      botId={botId}
-      groupId={groupId}
-      threadId={threadId}
-      messageId={active.id}
-      payload={payload}
-      viewOnly={viewOnly === true}
-      onPatched={applyPatch}
-      focusOnMountRef={focusAfterStep}
-    />
+    <>
+      <WidgetCard
+        key={payload.rev ?? 0}
+        botId={botId}
+        groupId={groupId}
+        threadId={threadId}
+        messageId={active.id}
+        payload={payload}
+        viewOnly={viewOnly === true}
+        stay={stay}
+        onPatched={applyPatch}
+        focusOnMountRef={focusAfterStep}
+      />
+      <span role="status" className="sr-only">{news}</span>
+    </>
   );
+}
+
+/** What is new in a card since the person pressed something in it. */
+function useNews(payload: WidgetPayload | undefined, stay: RefObject<Stay>): string {
+  const [news, setNews] = useState("");
+  const shown = useRef(payload);
+  useEffect(() => {
+    const before = shown.current;
+    shown.current = payload;
+    if (!payload?.root || !before?.root || payload.rev === before.rev || !stay.current.pressed) return;
+    const old = linesOf(before.root);
+    setNews(linesOf(payload.root).filter((line) => !old.includes(line)).join(" "));
+  }, [payload, stay]);
+  return news;
 }
 
 function WidgetCard({
@@ -91,6 +117,7 @@ function WidgetCard({
   messageId,
   payload,
   viewOnly,
+  stay,
   onPatched,
   focusOnMountRef,
 }: {
@@ -100,6 +127,7 @@ function WidgetCard({
   messageId: string;
   payload: WidgetPayload;
   viewOnly: boolean;
+  stay: RefObject<Stay>;
   onPatched?: (message: Message) => void;
   focusOnMountRef?: { current: boolean };
 }) {
@@ -133,6 +161,13 @@ function WidgetCard({
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+  useLayoutEffect(() => {
+    if (stay.current.focused) frame.current?.focus({ preventScroll: true });
+    stay.current.focused = false;
+    const kept = stay.current;
+    // Runs before the old card leaves the page.
+    return () => { kept.focused = frame.current?.contains(document.activeElement) ?? false; };
+  }, [stay]);
   const [edits, setEdits] = useState<WidgetValues>({});
   const [otherEdits, setOtherEdits] = useState<WidgetOther>({});
   const [pending, setPending] = useState<string>();
@@ -209,6 +244,7 @@ function WidgetCard({
     retry.current = { key, sendId };
     const sequence = ++sendSequence.current;
     sendingNow.current = true;
+    stay.current.pressed = true;
     answering.current = entry.tone !== undefined;
     setRowSpoke(false);
     setSettledHere(undefined);
@@ -297,13 +333,13 @@ function WidgetCard({
       <div
         ref={watch}
         role="group"
-        aria-label={name}
         tabIndex={-1}
+        aria-label={name}
         aria-busy={pending !== undefined || undefined}
         data-widget={messageId}
         data-widget-state={settled ? "settled" : viewOnly ? "view-only" : pending !== undefined ? "sending" : "live"}
         data-widget-compact={compact || undefined}
-        className={cn("w-full text-start focus:outline-none", WIDTH[widgetString(root, "size") ?? "lg"] ?? WIDTH.lg)}
+        className={cn("w-full rounded-2xl text-start focus:outline-none", WIDTH[widgetString(root, "size") ?? "lg"] ?? WIDTH.lg)}
       >
         <div className={cn(SURFACE, pending !== undefined && !suggestingSchool && "opacity-[0.55]")}>
           {headed && (

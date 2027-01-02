@@ -136,6 +136,24 @@ describe("Store", () => {
     expect(new Store(selection).bot(bot.id)?.toolScope).toEqual(toolScope);
   });
 
+  it.each([
+    ["narrows a fixed list", { mcpServers: ["a", "b"] }, { mcpServers: ["a"] }],
+    ["widens a fixed list", { mcpServers: ["a"] }, { mcpServers: ["a", "b"] }],
+    ["drops its grants", { mcpOptIns: ["a"] }, { mcpOptIns: undefined }],
+  ] as Array<[string, Partial<BotRecord>, Partial<BotRecord>]>)("keeps a bot's MCP selection as saved until the save succeeds: %s", (_label, before, patch) => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    store.patchBot(bot.id, { ...before, browser: true });
+    const save = vi.spyOn(store as unknown as { saveBots(): void }, "saveBots").mockImplementationOnce(() => { throw new Error("disk full"); });
+    expect(() => store.patchBot(bot.id, patch)).toThrow("disk full");
+    expect({ mcpServers: bot.mcpServers, mcpOptIns: bot.mcpOptIns }, "memory still matches disk").toEqual({ mcpServers: undefined, mcpOptIns: undefined, ...before });
+    expect(new Store(selection).bot(bot.id)).toMatchObject(before);
+    save.mockRestore();
+    store.patchBot(bot.id, patch);
+    if (Object.hasOwn(patch, "mcpOptIns")) expect(store.bot(bot.id)).not.toHaveProperty("mcpOptIns");
+    expect(new Store(selection).bot(bot.id)).toMatchObject(Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined)));
+  });
+
   it("keeps tool revocations effective in memory when persistence fails", () => {
     const store = new Store(selection);
     const bot = store.createBot();
@@ -324,6 +342,22 @@ describe("Store", () => {
     expect(disk()).toEqual(before);
     expect(bot.section).toBe("Delivery");
     expect(room.section).toBe("Delivery");
+  });
+
+  it("moves, archives or brings back a bot for its department only once that is saved", () => {
+    const store = new Store(selection);
+    const bot = store.createBot({ section: "Delivery" });
+    const told = vi.fn();
+    store.onChange(told);
+    const save = vi.spyOn(store as unknown as { saveBots(bots: BotRecord[]): void }, "saveBots");
+    for (const patch of [{ section: "Launch" }, { section: undefined }, { hidden: true }]) {
+      save.mockImplementationOnce(() => { throw new Error("disk unavailable"); });
+      expect(() => store.patchBot(bot.id, patch)).toThrow("disk unavailable");
+      expect({ section: bot.section, hidden: bot.hidden === true }).toEqual({ section: "Delivery", hidden: false });
+    }
+    expect(told).not.toHaveBeenCalled();
+    store.patchBot(bot.id, { section: "Launch", hidden: true });
+    expect(new Store(selection).bot(bot.id)).toMatchObject({ section: "Launch", hidden: true });
   });
 
   it("deletes a populated team while preserving bots, archived members and room history across restart", () => {
@@ -594,6 +628,63 @@ describe("Store", () => {
       expect(patch()?.text).toBe("Updated evidence");
       expect(changes).toHaveBeenCalledTimes(1);
     } finally { database.close(); }
+  });
+
+  it("counts a late follower turn without restoring the previous default's context", () => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    const id = bot.threadId;
+    const dispatched = store.projectBotForTask(bot.id, id)!.modelSelection;
+    const context = { tokens: 500, window: 10000, selection: dispatched };
+    store.addTaskUsage(bot.id, id, { input: 50, costUsd: 1, context });
+    expect(store.taskByThread(bot.id, id)?.lastContextModel).toBe(`${dispatched.instanceId}:${dispatched.model}`);
+    store.applyModelDefault(bot.id, { ...dispatched, model: "new" });
+    const usage = store.addTaskUsage(bot.id, id, { input: 30, output: 10, costUsd: 2, context });
+    expect(usage).toMatchObject({ input: 80, output: 10, costUsd: 3, turns: 2 });
+    expect(usage?.context).toBeUndefined();
+    expect(store.taskByThread(bot.id, id)?.lastContextModel).toBeUndefined();
+  });
+
+  it("drops the old model's context on a thread switch without losing settled usage", () => {
+    const grok = { instanceId: "grokBuild", model: "grok-4.6" };
+    const store = new Store(() => grok);
+    const bot = store.createBot();
+    const id = bot.threadId;
+    const context = { tokens: 390940, window: 500000 };
+    const usage = store.addTaskUsage(bot.id, id, { input: 1200, output: 300, costUsd: 1, context });
+    store.patchTask(bot.id, id, { lastContextModel: "grokBuild:grok-4.6" });
+    store.switchTaskModel(bot.id, id, { ...grok, variant: "low" }, false, false);
+    expect(store.taskByThread(bot.id, id)?.usage?.context).toEqual(context);
+    const deepseek = { instanceId: "opencodeGo", model: "opencode-go/deepseek-v4.1-flash" };
+    const switched = store.switchTaskModel(bot.id, id, deepseek, false, false)!;
+    expect(switched.usage).toEqual({ ...usage, context: undefined });
+    expect(switched.lastContextModel).toBeUndefined();
+    expect(new Store(selection).taskByThread(bot.id, id)!.usage?.context).toBeUndefined();
+    const next = { tokens: 57980, window: 1000000 };
+    expect(store.addTaskUsage(bot.id, id, { costUsd: null, context: next })?.context).toEqual(next);
+  });
+
+  it("drops the context when the bot changes providers but keeps the model name", () => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    store.addTaskUsage(bot.id, bot.threadId, { costUsd: null, context: { tokens: 500, window: 10000 } });
+    store.patchBot(bot.id, { modelSelection: { ...selection(), instanceId: "spare" } });
+    expect(store.activeTask(bot.id)!.usage?.context).toBeUndefined();
+  });
+
+  it.each(["follow", "patch"])("clears context only for threads that move with the bot default or return to it via %s", (method) => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    const pinned = store.createTask(bot.id)!;
+    store.switchTaskModel(bot.id, pinned.threadId, { ...selection(), model: "other" }, false, false);
+    const context = { tokens: 500, window: 10000 };
+    for (const task of store.tasks(bot.id)) store.addTaskUsage(bot.id, task.threadId, { costUsd: null, context });
+    store.applyModelDefault(bot.id, { ...selection(), model: "new" });
+    expect(store.tasks(bot.id).find((task) => !task.modelSelection)!.usage?.context).toBeUndefined();
+    expect(store.taskByThread(bot.id, pinned.threadId)!.usage?.context).toEqual(context);
+    if (method === "follow") store.followBotModel(bot.id, [pinned.threadId]);
+    else store.patchTask(bot.id, pinned.threadId, { modelSelection: undefined });
+    expect(store.taskByThread(bot.id, pinned.threadId)!.usage?.context).toBeUndefined();
   });
 
   it("commits a confirmed model switch once, moving followers safely and rolling back failed writes", () => {
@@ -1450,6 +1541,37 @@ describe("Store", () => {
     setup("setup-backups-cleared", []);
     expect(new Store(selection).bot(member.id)?.fallback).toBeUndefined();
     expect(new Store(selection).bot(member.id)?.modelSelection.effort).toBe("high");
+  });
+
+  it("saves a setup's server list and the picks beside it at once, and drops the picks of a bot it keeps none for", () => {
+    const store = new Store(selection);
+    const chief = store.createBot({ name: "Chief" });
+    store.patchBot(chief.id, { chiefOfStaff: true });
+    const kept = store.createBot({ name: "Ada" }), dropped = store.createBot({ name: "Bea" });
+    for (const bot of [kept, dropped]) store.patchBot(bot.id, { mcpOptIns: ["vinted"] });
+    const save = vi.spyOn(store as unknown as { saveBots(): void }, "saveBots");
+    store.applyTeamSetup({ version: 1, requestId: "setup-servers", botId: chief.id, threadId: chief.threadId, reason: "Requested", createdAt: 1,
+      requesterRevision: "fixture", newTeams: [], operations: [kept, dropped].map((bot) => ({ action: "update", botId: bot.id, fields: { mcpServers: ["linear"] } })) },
+    undefined, new Map([[kept.id, ["vinted"]]]));
+    expect(save).toHaveBeenCalledTimes(1);
+    const saved = new Store(selection);
+    expect(saved.bot(kept.id)).toMatchObject({ mcpServers: ["linear"], mcpOptIns: ["vinted"] });
+    expect(saved.bot(dropped.id)).toMatchObject({ mcpServers: ["linear"] });
+    expect(saved.bot(dropped.id)).not.toHaveProperty("mcpOptIns");
+  });
+
+  it("does not let the picks beside a list count once the list goes, unless the change names them", () => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    store.patchBot(bot.id, { mcpServers: ["linear"], mcpOptIns: ["vinted"] });
+    store.patchBot(bot.id, { mcpServers: undefined });
+    for (const saved of [store.bot(bot.id), new Store(selection).bot(bot.id)]) {
+      expect(saved?.mcpServers).toBeUndefined();
+      expect(saved?.mcpOptIns).toBeUndefined();
+    }
+    store.patchBot(bot.id, { mcpServers: ["linear"], mcpOptIns: ["vinted"] });
+    store.patchBot(bot.id, { mcpServers: undefined, mcpOptIns: ["vinted"] });
+    expect(new Store(selection).bot(bot.id)?.mcpOptIns).toEqual(["vinted"]);
   });
 
   it("completes every new bot's selection with the workspace defaults, whichever path creates it", () => {
@@ -2433,6 +2555,41 @@ describe("Store bot activity state", () => {
 describe("Store redacts bot-authored secrets on write", () => {
   beforeEach(() => {
     rmSync(DATA_DIR, { recursive: true, force: true });
+  });
+
+  it("scrubs bot patches before SQLite and message.patch, preserving the person's own words", () => {
+    const store = new Store(selection);
+    const { id, threadId } = store.createBot();
+    const bot = store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: "Run" } });
+    const user = store.appendMessage(threadId, { role: "user", kind: "text", text: "original" });
+    const changes = vi.fn();
+    store.onChange(changes);
+    const key = "sk-" + "x".repeat(24);
+    const text = `apple ${key}`;
+    const remove = addHeldSecretScrubber((value, botId) => botId === id ? value.replaceAll("apple", HELD_SECRET_MASK) : value);
+    try {
+      const patched = store.patchMessage(threadId, bot.id, { text, tool: { name: "Run", output: text } });
+      const typed = store.patchMessage(threadId, user.id, { text });
+      expect(patched?.tool?.output).toBe(`${HELD_SECRET_MASK} «redacted ${key.length} chars»`);
+      expect(patched?.text).toBe(patched?.tool?.output);
+      expect(typed?.text).toBe(text);
+      expect(mdb.readThread(threadId, "/nonexistent").messages.slice(-2)).toEqual([patched, typed]);
+      expect(store.messagesFor(threadId).slice(-2)).toEqual([patched, typed]);
+      for (const message of [patched, typed]) expect(changes).toHaveBeenCalledWith({ type: "message.patch", threadId, message });
+    } finally { remove(); }
+  });
+
+  it("uses the room speaker's Vault scope when patching a message", () => {
+    const store = new Store(selection);
+    const owner = store.createBot(), other = store.createBot();
+    const { threadId } = store.createGroup("ops", [owner.id, other.id]);
+    const remove = addHeldSecretScrubber((value, botId) => botId === owner.id ? value.replaceAll("apple", HELD_SECRET_MASK) : value);
+    try {
+      for (const bot of [owner, other]) {
+        const message = store.appendMessage(threadId, { role: "bot", kind: "text", from: { botId: bot.id, name: bot.name, color: bot.color } });
+        expect(store.patchMessage(threadId, message.id, { text: "apple" })?.text).toBe(bot === owner ? HELD_SECRET_MASK : "apple");
+      }
+    } finally { remove(); }
   });
 
   it("masks a key in bot text, tools and cards — but never in what the user typed", () => {

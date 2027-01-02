@@ -2,8 +2,9 @@ import { Clapperboard, Download, Image as ImageIcon, ImageOff, Pencil, VideoOff 
 import { use, useContext, useEffect, useMemo, useState } from "react";
 
 import { messageVideoLink, VideoAttachment } from "@/components/AttachmentGallery";
+import { AttachmentPreviewDialog } from "@/components/AttachmentPreviewDialog";
 import {
-  LazyAttachmentPreviewDialog, AttachmentThumbnail, previewImage, saveFailureText, useLocalFileSave,
+  AttachmentThumbnail, previewImage, saveFailureText, useLocalFileSave,
   type MessageAttachmentContext, type PreviewImage,
 } from "@/components/AttachmentPreview";
 import { BOT_BUBBLE_FINISH } from "@/components/chat-bubble";
@@ -165,7 +166,7 @@ export function MediaCard({ message, threadId }: { message: Row; threadId: strin
         )}
         {file && !image && <DownloadClip clip={file} message={context} />}
       </figcaption>
-      {dialogQueue && image && <LazyAttachmentPreviewDialog image={dialogQueue.images[dialogQueue.initialIndex] ?? image} images={dialogQueue.images} initialIndex={dialogQueue.initialIndex} onClose={() => setDialogQueue(null)} />}
+      {dialogQueue && image && <AttachmentPreviewDialog image={dialogQueue.images[dialogQueue.initialIndex] ?? image} images={dialogQueue.images} initialIndex={dialogQueue.initialIndex} onClose={() => setDialogQueue(null)} />}
     </figure>
   );
 }
@@ -234,7 +235,7 @@ export function WorkingFileStrip({ messages, threadId }: { messages: readonly Ro
       <p role="status" className="px-1 text-[12px] leading-4 text-ink-tertiary tabular-nums">
         {[making ? t("media.workingFilesMaking", { made, count: files.length }) : count, lost > 0 && t("media.workingFilesLost", { count: lost })].filter(Boolean).join(" · ")}
       </p>
-      {dialogQueue && <LazyAttachmentPreviewDialog image={dialogQueue.images[dialogQueue.initialIndex] ?? dialogQueue.images[0]!} images={dialogQueue.images} initialIndex={dialogQueue.initialIndex} onClose={() => setDialogQueue(null)} />}
+      {dialogQueue && <AttachmentPreviewDialog image={dialogQueue.images[dialogQueue.initialIndex] ?? dialogQueue.images[0]!} images={dialogQueue.images} initialIndex={dialogQueue.initialIndex} onClose={() => setDialogQueue(null)} />}
     </div>
   );
 }

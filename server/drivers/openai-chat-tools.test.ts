@@ -21,6 +21,7 @@ import { catalogServer, CUA_DRIVER_WINDOWS_TOOLS, syntheticToolNames } from "../
 import { startFakeHttpMcp } from "../testing/fake-http-mcp-server.ts";
 import { whopLikeCatalog } from "../testing/whop-like-catalog.ts";
 import { toolBudgetOf } from "../tool-budgets.ts";
+import { BATCH_NOTE } from "../research-batches.ts";
 import { GrokDriver } from "./grok.ts";
 import { GreenferenceDriver } from "./greenference.ts";
 import { GroqDriver } from "./groq.ts";
@@ -247,6 +248,35 @@ describe("streamed reply messages from an OpenAI-compatible API", () => {
 });
 
 describe("bounded action announcement recovery", () => {
+  it.each(["Scanned six phrases. Next I’ll log the rest.", "Scanned 6 of 12 phrases. Zero matches."])("continues Grok progress without replaying the first batch: %s", async progress => {
+    const f = await fixture((_body, response, round) => {
+      if (round === 1 || round === 3) {
+        const name = round === 1 ? "first" : "second";
+        sse(response, [chunk({ tool_calls: [toolCall("audit_write", JSON.stringify({ name, value: "done" }), name)] }, "tool_calls")]);
+      } else answer(response, round === 2 ? progress : "Both batches verified.");
+    }, "grok");
+    await f.start({ text: "Keep scanning both batches without stopping.", recalled: BATCH_NOTE, approvalMode: "full" });
+    expect(await f.completed()).toMatchObject({ ok: true });
+    expect(f.requests).toHaveLength(4);
+    expect(f.effects().map(row => row.name)).toEqual(["first", "second"]);
+    expect(JSON.stringify(f.requests[2])).toContain("Never repeat");
+  });
+
+  it("ends consecutive Grok promises with no intervening progress", async () => {
+    const f = await fixture((_body, response) => answer(response, "I'll check the next six phrases."), "grok");
+    await f.start({ approvalMode: "full" });
+    expect(await f.completed()).toMatchObject({ ok: false, stopReason: "incomplete_action" });
+    expect(f.requests).toHaveLength(2);
+    expect(f.effects()).toEqual([]);
+  });
+
+  it("leaves a Grok budget stop alone", async () => {
+    const f = await fixture((_body, response) => answer(response, "Budget floor reached. I'll wait for approval."), "grok");
+    await f.start({ approvalMode: "full" });
+    expect(await f.completed()).toMatchObject({ ok: true });
+    expect(f.requests).toHaveLength(1);
+  });
+
   const later = `${"The terminal output is absent; the launch receipt only confirms the process. ".repeat(7)}\n\nLet me execute the commands to create the file and read it back.`;
 
   it.each(["我会先运行命令，保存并核对回执。", "我會先執行命令，保存並核對回執。"])("continues a Chinese announcement into one real tool effect: %s", async (announcement) => {
@@ -1205,11 +1235,11 @@ describe("structured tool execution boundaries", () => {
   });
 
   it.each([
-    [400, { error: { message: "Invalid request body." } }],
-    [400, { error: { message: "reasoning_content is required for thinking-mode tool calls." } }],
-    [401, reasoningRejection],
-    [500, reasoningRejection],
-  ])("keeps reasoning_content and fails on unrelated HTTP %s error %j", async (status, error) => {
+    [400, { error: { message: "Invalid request body." } }, 1],
+    [400, { error: { message: "reasoning_content is required for thinking-mode tool calls." } }, 1],
+    [401, reasoningRejection, 1],
+    [500, reasoningRejection, 3],
+  ])("keeps reasoning_content and fails on unrelated HTTP %s error %j", async (status, error, tries) => {
     const f = await fixture((_body, response, round) => {
       if (round === 1) return reasoningToolRound(response);
       response.writeHead(status as number, { "content-type": "application/json" });
@@ -1217,8 +1247,8 @@ describe("structured tool execution boundaries", () => {
     });
     await f.start({ approvalMode: "full" });
     expect(await f.completed()).toMatchObject({ ok: false });
-    expect(f.requests).toHaveLength(2);
-    expect(f.requests[1].messages.find((message) => message.role === "assistant")).toMatchObject({ reasoning_content: "Synthetic reasoning." });
+    expect(f.requests).toHaveLength(1 + tries);
+    expect(f.requests.at(-1)!.messages.find((message) => message.role === "assistant")).toMatchObject({ reasoning_content: "Synthetic reasoning." });
     expect(f.effects()).toEqual([{ name: "receipt", value: "done" }]);
   });
 
@@ -1506,18 +1536,50 @@ describe("structured tool execution boundaries", () => {
     expect(f.recorder.events.some((event) => event.type === "runtime.error" || (event.type === "item.completed" && event.itemType === "tool" && !event.ok))).toBe(true);
   });
 
-  it("never retries a provider error after a tool's effect has already happened", async () => {
+  it.each([
+    ["a busy service", "rate_limited", (response: ServerResponse) => { response.writeHead(429, { "retry-after": "0" }); response.end('{"error":{"message":"Rate limit reached"}}'); }],
+    ["a server error", "server_error", (response: ServerResponse) => { response.writeHead(503); response.end("Synthetic provider unavailable"); }],
+    ["a dropped connection", "connection_reset", (response: ServerResponse) => { response.destroy(); }],
+  ])("asks only for the next step again after %s, without repeating the step that ran", async (_scenario, reason, refuse) => {
     const f = await fixture((_body, response, round) => {
       if (round === 1) sse(response, [chunk({ tool_calls: [toolCall()] }, "tool_calls")]);
-      else { response.writeHead(503); response.end("Synthetic provider unavailable"); }
+      else if (round === 2) refuse(response);
+      else answer(response);
     }, "grok");
-    await f.start();
-    await f.decide();
+    await f.start({ approvalMode: "full" });
+    expect(await f.completed()).toMatchObject({ ok: true });
+    expect(f.effects()).toHaveLength(1);
+    expect(f.requests).toHaveLength(3);
+    expect(f.requests[1].messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "call_write" });
+    expect(f.requests[2]).toEqual(f.requests[1]);
+    expect(f.recorder.events.filter((event) => event.type === "turn.retrying")).toEqual([expect.objectContaining({ attempt: 1, reason })]);
+    expect(f.recorder.events.some((event) => event.type === "runtime.error")).toBe(false);
+  });
+
+  it("ends the turn once, after three tries, when the service stays down after a step ran", async () => {
+    const f = await fixture((_body, response, round) => {
+      if (round === 1) sse(response, [chunk({ tool_calls: [toolCall()] }, "tool_calls")]);
+      else { response.writeHead(429, { "retry-after": "0" }); response.end("Synthetic rate limit reached"); }
+    }, "grok");
+    await f.start({ approvalMode: "full" });
     expect(await f.completed()).toMatchObject({ ok: false });
     expect(f.effects()).toHaveLength(1);
-    expect(f.requests).toHaveLength(2);
-    expect(f.recorder.events.some((event) => event.type === "turn.retrying")).toBe(false);
+    expect(f.requests).toHaveLength(4);
+    expect(f.recorder.events.filter((event) => event.type === "runtime.error")).toHaveLength(1);
     expect(f.recorder.events.filter((event) => event.type === "turn.completed")).toHaveLength(1);
+  });
+
+  it("does not ask again after a step ran when the key is refused or words already streamed", async () => {
+    for (const refuse of [
+      (response: ServerResponse) => { response.writeHead(401); response.end("Synthetic key refused"); },
+      (response: ServerResponse) => sse(response, [chunk({ content: "Half an " }), { error: { code: 503, message: "unavailable" } }]),
+    ]) {
+      const f = await fixture((_body, response, round) => round === 1 ? sse(response, [chunk({ tool_calls: [toolCall()] }, "tool_calls")]) : refuse(response), "grok");
+      await f.start({ approvalMode: "full" });
+      expect(await f.completed()).toMatchObject({ ok: false });
+      expect(f.requests).toHaveLength(2);
+      expect(f.recorder.events.some((event) => event.type === "turn.retrying")).toBe(false);
+    }
   });
 
   it("resends a refused tool call after a step ran without repeating it, and ends asking only for what's left", async () => {
@@ -1717,7 +1779,7 @@ describe("a configured MCP server that cannot mount", () => {
     console.warn = () => {};
     try {
       await f.start({ integrations: { custom: { ...f.integrations!.custom, slack: { command: process.execPath, args: [broken], env: {} } } } });
-      expect(await f.completed()).toMatchObject({ ok: true });
+      expect(await f.completed()).toMatchObject({ ok: true, mcpFailed: ["slack"] });
     } finally { console.warn = warn; }
     expect(f.recorder.events).toContainEqual(expect.objectContaining({ type: "runtime.notice", message: expect.stringContaining(`MCP server "slack" was skipped`) }));
     expect(f.recorder.events.some((event) => event.type === "runtime.error")).toBe(false);
@@ -1765,6 +1827,21 @@ describe("a turn with the person's Windows computer, the built-in browser and th
     expect(settledBeforeFirst).toBe(false);
     expect(f.requests.map((request) => request.tools!.map((tool) => tool.function.name))).toEqual([["agents_agent_1", "ask_user"], ["agents_agent_1", "notes_note", "ask_user"]]);
     expect(f.recorder.events.filter((event) => event.type === "runtime.notice" || event.type === "runtime.error")).toEqual([]);
+  });
+
+  it("names a server that failed to start while the model wrote its last answer", async () => {
+    const gate = mkdtempSync(join(tmpdir(), "omb-chat-tools-late-"));
+    cleanups.push(() => removeTempDir(gate));
+    const go = join(gate, "go"), broken = join(gate, "broken.mjs");
+    writeFileSync(broken, `import { existsSync } from "node:fs"; setInterval(() => { if (existsSync(${JSON.stringify(go)})) process.exit(1); }, 10);`);
+    const f = await fixture(async (_body, response) => {
+      writeFileSync(go, "");
+      await settledServer("notes");
+      answer(response);
+    }, "groq");
+    await f.start({ integrations: { agents: catalog(syntheticToolNames("agent", 1)), custom: { notes: { command: process.execPath, args: [broken], env: {} } } } });
+    expect(await f.completed()).toMatchObject({ ok: true, mcpFailed: ["notes"] });
+    expect(f.requests).toHaveLength(1);
   });
 
   it("lists fewer tools when servers that joined after a tool call go past the provider's limit", async () => {

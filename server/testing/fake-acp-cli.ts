@@ -19,6 +19,8 @@
 //       FAKE_ACP_ASK_PARAMS; the client's reply is written to FAKE_ACP_ASK_ANSWER. FAKE_ACP_ASK_TIMING=after-result
 //       asks between turns)
 //     | interleave (message, tool, message, tool, message) | no-session-config (set_mode/set_model answer -32601)
+//     | agy-subagents (Antigravity invoke_subagent launch, forwarded child/grandchild tool updates, and MCP control)
+//     | agy-swarm (Antigravity swarm add multi-worker launch, forwarded worker updates, and swarm board/wait/kill tools)
 //     | set-model-internal-error (set_model answers -32603)
 //     | ask-peer | delegate-peer | chief-delegate | create-peer (coordinate_bots through the injected agents
 //       MCP; FAKE_ACP_REDELEGATE_FILE, FAKE_ACP_TASKID_FILE; a hand-off result wake gets a fixed line)
@@ -52,7 +54,10 @@
 //   FAKE_ACP_VERSION  what `--version` prints (default "fake-acp 1.0.0"); a CLI the driver checks the shape of needs its own
 //   FAKE_ACP_PROMPT_STDERR  a line written to stderr when a prompt arrives; FAKE_ACP_PROMPT_STDERR_THEN=hang leaves it open
 //   FAKE_ACP_RPC_DUMP  this process's method list, rewritten after every request
-//   FAKE_ACP_RPC_APPEND_FILE  one {"pid","method","cwd"} line appended per request
+//   FAKE_ACP_RPC_APPEND_FILE  one {"pid","method","cwd"} line appended per request; notifications omit id
+//   FAKE_ACP_COMPACT_GATE  hold a compact request until this file exists, or until session/cancel
+//   FAKE_ACP_COMPACT_STOP  stopReason returned by a compact request (default empty ack / end_turn)
+//   FAKE_ACP_AUTO_COMPACT_FILE  a turn emits Grok's auto-compact completion while this file exists
 //   FAKE_ACP_RPC_FAILURE_FILE  JSON-RPC error for session/prompt; once read the process stays poisoned
 //   FAKE_ACP_RPC_FAILURE_METHOD  initialize, authenticate, session/new or session/prompt (default)
 //   FAKE_ACP_RPC_FAILURE_GATE  hold the error until this file exists
@@ -99,11 +104,12 @@
 //   FAKE_ACP_MODE_ACK_FILE  while it exists a mode switch answers "empty" (no configOptions) or "error"
 //   FAKE_ACP_EXTRA_CONFIG_ERROR  JSON {code, message}: every set of a FAKE_ACP_EXTRA_CONFIG_IDS option answers this error
 //   FAKE_ACP_HANG_ON  a prompt whose text holds this hangs as in mode hang; others answer
+//   FAKE_ACP_DROID_SIGNIN=1  authenticate with methodId device-pairing sends elicitation/create {mode:url} and holds until the client accepts
 //   FAKE_ACP_SESSION_CLOSE=1  initialize advertises sessionCapabilities.close (OpenCode 1.19); session/close answers {}
 //     after FAKE_ACP_SESSION_CLOSE_MS; =error advertises it and answers every session/close with an error
 //   FAKE_ACP_SESSION_ID  the first session's id (default fake-acp-session); later ones add -2, -3, …
 //   FAKE_ACP_SESSION_DELETE=1  initialize advertises sessionCapabilities.delete (OpenCode 2.2.6); session/delete always answers {}
-//   FAKE_ACP_IGNORE_CANCEL=1  session/cancel is ignored: a hanging prompt keeps running
+//   FAKE_ACP_IGNORE_CANCEL=1  session/cancel is ignored: a hanging prompt or compact keeps running
 //   FAKE_ACP_TOOL_LIMIT  session/prompt lists the session's MCP tools and refuses, as OpenCode Zen does, past this many;
 //     under it the reply is "tools: <server>=<count>,…"
 //   FAKE_ACP_CANCEL_STOP_REASON  the stopReason a cancelled hanging prompt answers (default cancelled; OpenCode answers end_turn)
@@ -151,6 +157,7 @@
 //     own, none (no promptId), task (a background task's task-completed-… id), other-session.
 //   FAKE_ACP_START_FAILURE  this line on stderr at startup, then exit 1 before reading anything, as grok 1.0.x does when it
 //     cannot start its threads
+const steeredWords = (text: string) => text.replace(/\[OpenMausBot: this is a modification of the task already in progress,[^\]]*\]\n\n/u, "");
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
@@ -574,8 +581,15 @@ if (argv[0] === "models" || argv.includes("--list-models")) {
 
 // ACP names the session in every update and request: the one whose request this answers, or the live one.
 const answering = new AsyncLocalStorage<string>();
+const SESSION_METHODS = new Set([
+  "session/update",
+  "session/request_permission",
+  "elicitation/create",
+  "session/elicitation",
+  "_session/elicitation",
+]);
 const out = (obj: any) => {
-  if ((obj?.method === "session/update" || obj?.method === "session/request_permission") && obj.params && obj.params.sessionId === undefined) {
+  if (SESSION_METHODS.has(obj?.method) && obj.params && obj.params.sessionId === undefined) {
     obj = { ...obj, params: { sessionId: answering.getStore() ?? liveSession ?? "fake-acp-session", ...obj.params } };
   }
   process.stdout.write(JSON.stringify(obj) + "\n");
@@ -607,15 +621,30 @@ const resultAndConfigUpdates = (id: unknown, res: unknown, after: string, sessio
   process.stdout.write([{ jsonrpc: "2.0", id, result: res }, ...updates].map((message) => JSON.stringify(message)).join("\n") + "\n");
 };
 const rpcMethods: string[] = [];
-const recordMethod = (method: string, sessionId?: unknown, meta?: unknown) => {
+const recordMethod = (method: string, sessionId?: unknown, meta?: unknown, id?: unknown) => {
   rpcMethods.push(method);
   if (process.env.FAKE_ACP_RPC_DUMP) writeFileSync(process.env.FAKE_ACP_RPC_DUMP, JSON.stringify(rpcMethods));
   if (process.env.FAKE_ACP_RPC_APPEND_FILE) {
     try {
-      appendFileSync(process.env.FAKE_ACP_RPC_APPEND_FILE, JSON.stringify({ pid: process.pid, method, cwd: process.cwd(), sessionId, ...(meta === undefined ? {} : { meta }) }) + "\n");
+      appendFileSync(process.env.FAKE_ACP_RPC_APPEND_FILE, JSON.stringify({ pid: process.pid, method, cwd: process.cwd(), sessionId, ...(id === undefined ? {} : { id }), ...(meta === undefined ? {} : { meta }) }) + "\n");
     } catch {}
   }
 };
+const hangingCompacts = new Map<string, unknown>();
+const compactHold = async (msg: { id?: unknown; params?: { sessionId?: unknown } }) => {
+  const gate = process.env.FAKE_ACP_COMPACT_GATE;
+  if (!gate) return false;
+  const sessionId = typeof msg.params?.sessionId === "string" ? msg.params.sessionId : "";
+  hangingCompacts.set(sessionId, msg.id);
+  while (!existsSync(gate) && hangingCompacts.get(sessionId) === msg.id) await new Promise((resolve) => setTimeout(resolve, 20));
+  if (hangingCompacts.get(sessionId) !== msg.id) {
+    result(msg.id, { stopReason: "cancelled" });
+    return true;
+  }
+  hangingCompacts.delete(sessionId);
+  return false;
+};
+const compactAck = () => process.env.FAKE_ACP_COMPACT_STOP ? { stopReason: process.env.FAKE_ACP_COMPACT_STOP } : {};
 
 const configCalls: Array<{ method: string; params: unknown }> = [];
 
@@ -624,6 +653,7 @@ let permissionPriorSent = false;
 let onPermissionAnswered: ((allowed: boolean) => void) | null = null;
 let lastPermissionCancelled = false;
 let pendingAskQuestionId: number | null = null;
+let pendingDroidSignInId: unknown = null;
 let onAskQuestionAnswered: (() => void) | null = null;
 
 let hangingPromptId: unknown = null;
@@ -932,7 +962,132 @@ function playReasoningTurn() {
   out({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_thought_chunk", content: { text: " without ever producing an answer" } } } });
 }
 
+function playAgySubagentsTurn(sessionId: string) {
+  const send = (update: Record<string, unknown>) => out({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } });
+  const childId = "11111111-2222-4333-8444-555555555555";
+  const grandChildId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  send({
+    sessionUpdate: "tool_call",
+    toolCallId: "sub-launch-1",
+    kind: "other",
+    title: "Running invoke_subagent",
+    status: "in_progress",
+    rawInput: { TypeName: "research", Role: "Codebase Researcher", Prompt: "Audit auth token=sk-live-secret-9999", Model: "flash" },
+  });
+  send({
+    sessionUpdate: "tool_call_update",
+    toolCallId: "sub-launch-1",
+    status: "completed",
+    rawOutput: { conversationId: childId },
+  });
+  send({
+    sessionUpdate: "tool_call",
+    toolCallId: `${childId}:child-read-1`,
+    kind: "read",
+    title: "Read server/index.ts",
+    status: "in_progress",
+    rawInput: { path: "server/index.ts" },
+  });
+  send({
+    sessionUpdate: "tool_call_content_chunk",
+    toolCallId: `${childId}:child-read-1`,
+    content: { type: "text", text: "reading lines 1-40" },
+  });
+  send({
+    sessionUpdate: "tool_call_update",
+    toolCallId: `${childId}:child-read-1`,
+    status: "completed",
+    rawOutput: { lines: 40 },
+  });
+  send({
+    sessionUpdate: "tool_call",
+    toolCallId: `${childId}:${grandChildId}:gc-search-1`,
+    kind: "search",
+    title: "Search symbols",
+    status: "completed",
+    rawOutput: { hits: 3 },
+  });
+  send({
+    sessionUpdate: "tool_call",
+    toolCallId: "mcp-sub-1",
+    kind: "other",
+    title: "Running invoke_subagent",
+    status: "completed",
+    _meta: { is_mcp_tool_call: true },
+    rawInput: { Role: "MCP Fake", Prompt: "Not native" },
+  });
+  send({ sessionUpdate: "agent_message_chunk", content: { text: "subagent research complete" } });
+}
+
+function playAgySwarmTurn(sessionId: string) {
+  const send = (update: Record<string, unknown>) => out({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } });
+  const w1 = "22222222-3333-4444-8555-666666666666";
+  const w2 = "33333333-4444-4555-8666-777777777777";
+  send({
+    sessionUpdate: "tool_call",
+    toolCallId: "swarm-add-1",
+    kind: "other",
+    title: "Running swarm",
+    status: "in_progress",
+    _meta: { antigravity: { swarm: { tool: "swarm", action: "add" } } },
+    rawInput: { action: "add", name: "worker", brief: "Review server", tasks: ["Audit routes", "Check tests"] },
+  });
+  send({
+    sessionUpdate: "tool_call_update",
+    toolCallId: "swarm-add-1",
+    status: "completed",
+    rawOutput: {
+      workers: [
+        { conversation_id: w1, name: "worker-1", model: "gemini-4-neon-high" },
+        { conversation_id: w2, name: "worker-2", model: "gemini-4-neon-medium" },
+      ],
+    },
+  });
+  send({
+    sessionUpdate: "tool_call",
+    toolCallId: `${w1}:w1-read`,
+    kind: "read",
+    title: "Read routes.ts",
+    status: "completed",
+    rawOutput: { ok: true },
+  });
+  send({
+    sessionUpdate: "tool_call",
+    toolCallId: `${w2}:w2-test`,
+    kind: "execute",
+    title: "Run vitest",
+    status: "completed",
+    rawOutput: { passed: 12 },
+  });
+  send({
+    sessionUpdate: "tool_call",
+    toolCallId: "board-read-1",
+    kind: "read",
+    title: "Running read_board",
+    status: "completed",
+    rawInput: { channel: "ops" },
+  });
+  send({
+    sessionUpdate: "tool_call",
+    toolCallId: "board-wait-1",
+    kind: "other",
+    title: "Running swarm_wait",
+    status: "completed",
+    rawInput: {},
+  });
+  send({
+    sessionUpdate: "tool_call",
+    toolCallId: "swarm-kill-1",
+    kind: "other",
+    title: "Running swarm",
+    status: "completed",
+    rawInput: { action: "kill", name: "worker-1" },
+  });
+  send({ sessionUpdate: "agent_message_chunk", content: { text: "swarm complete" } });
+}
+
 let buf = "";
+process.stdin.setEncoding("utf8");
 process.stdin.on("data", (c) => {
   buf += c;
   let nl;
@@ -966,6 +1121,30 @@ function heldByHoldFile(msg: any): boolean {
 function advertiseHermesCommands(sessionId: string) {
   out({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "available_commands_update",
     availableCommands: (process.env.FAKE_ACP_HERMES_COMMANDS ?? "help,steer,queue").split(",").map((name) => ({ name, description: name })) } } });
+}
+
+function advertiseCompact(sessionId: string) {
+  if (process.env.FAKE_ACP_COMPACT !== "1") return;
+  out({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "available_commands_update",
+    availableCommands: [{ name: "compact", description: "compact" }] } } });
+}
+
+function compactPromptText(msg: { params?: { prompt?: Array<{ text?: string }> } }): string {
+  return (Array.isArray(msg.params?.prompt) ? msg.params.prompt : []).map((block) => block?.text ?? "").join("");
+}
+
+function advertiseAvailableCommands(sessionId: string) {
+  const raw = process.env.FAKE_ACP_AVAILABLE_COMMANDS;
+  if (raw !== undefined) {
+    try {
+      const availableCommands = JSON.parse(raw);
+      if (Array.isArray(availableCommands)) {
+        out({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "available_commands_update", availableCommands } } });
+      }
+    } catch { /* invalid test JSON */ }
+    return;
+  }
+  if (mode === "hermes-steer") advertiseHermesCommands(sessionId);
 }
 
 let gatedTurn: { run: string; steers: string[]; pending: unknown[]; lateSteers: unknown[] } | null = null;
@@ -1002,24 +1181,24 @@ function gatedPrompt(msg: any) {
   const text = (Array.isArray(msg.params?.prompt) ? msg.params.prompt : []).map((block: any) => block?.text ?? "").join("");
   if (gatedTurn && mode === "grok-steer") {
     recordMethod("session/prompt.steer");
-    gatedTurn.steers.push(text);
+    gatedTurn.steers.push(steeredWords(text));
     result(msg.id, { stopReason: "cancelled", _meta: { completionKind: "removedFromQueue" } });
     return;
   }
   if (gatedTurn && mode === "agy-steer") {
     recordMethod("session/prompt.steer");
-    gatedTurn.steers.push(text);
+    gatedTurn.steers.push(steeredWords(text));
     for (const id of gatedTurn.pending.splice(0)) result(id, { stopReason: "end_turn" });
     gatedTurn.pending.push(msg.id);
     return;
   }
-  if (gatedTurn && mode === "devin-steer") {
+  if (gatedTurn && (mode === "devin-steer" || mode === "prompt-steer")) {
     recordMethod("session/prompt.steer");
     if (process.env.FAKE_ACP_STEER_FAIL === "rpc") {
       out({ jsonrpc: "2.0", id: msg.id, error: { code: -32603, message: "steer prompt failed" } });
       return;
     }
-    gatedTurn.steers.push(text);
+    gatedTurn.steers.push(steeredWords(text));
     gatedTurn.pending.push(msg.id);
     return;
   }
@@ -1062,7 +1241,7 @@ function sessionSteering(msg: any) {
   }
   if (!gatedTurn) return result(msg.id, { outcome: "promptRequired" });
   const prompt = Array.isArray(msg.params?.prompt) ? msg.params.prompt : [];
-  gatedTurn.steers.push(prompt.map((block: any) => block?.text ?? "").join(""));
+  gatedTurn.steers.push(steeredWords(prompt.map((block: any) => block?.text ?? "").join("")));
   const held = process.env.FAKE_ACP_STEER_HOLD_FILE;
   if (held && existsSync(held)) {
     gatedTurn.lateSteers.push(msg.id);
@@ -1095,7 +1274,7 @@ function hermesPrompt(msg: any) {
     }
     if (process.env.FAKE_ACP_STEER_FAIL === "1") say("⚠️ Steer failed: the agent is compressing its context");
     else {
-      hermesTurn.steers.push(steer);
+      hermesTurn.steers.push(steeredWords(steer));
       say(`⏩ Steer queued for the active turn: ${steer.slice(0, 80)}${steer.length > 80 ? "..." : ""}\n`);
     }
     result(msg.id, { stopReason: "end_turn" });
@@ -1127,6 +1306,23 @@ function hermesPrompt(msg: any) {
 function handle(msg: any) {
   if (msg.id !== undefined && (msg.result !== undefined || msg.error !== undefined) && msg.id === pendingAskQuestionId) {
     pendingAskQuestionId = null;
+    if (pendingDroidSignInId !== null) {
+      const accepted = msg.result?.action === "accept" || msg.result?.action?.action === "accept";
+      const id = pendingDroidSignInId;
+      pendingDroidSignInId = null;
+      if (!accepted) {
+        out({ jsonrpc: "2.0", id, error: { code: -32000, message: "Sign-in cancelled" } });
+        return;
+      }
+      const home = process.env.FACTORY_HOME_OVERRIDE || process.env.HOME || "";
+      const authFile = `${home}/.factory/auth.v2.file`;
+      const poll = setInterval(() => {
+        if (!existsSync(authFile)) return;
+        clearInterval(poll);
+        result(id, {});
+      }, 50);
+      return;
+    }
     if (process.env.FAKE_ACP_ASK_ANSWER) {
       // Written aside and renamed in, so a test that sees the file never reads it half-written.
       const partial = `${process.env.FAKE_ACP_ASK_ANSWER}.partial`;
@@ -1147,7 +1343,7 @@ function handle(msg: any) {
   }
   if (!msg.method) return;
   if (msg.method === "session/prompt" && heldByHoldFile(msg)) return;
-  recordMethod(msg.method, msg.params?.sessionId, msg.params?._meta);
+  recordMethod(msg.method, msg.params?.sessionId, msg.params?._meta, msg.id);
 
   switch (msg.method) {
     case "_auth/status":
@@ -1181,11 +1377,15 @@ function handle(msg: any) {
           ? {
               ...(mode === "devin-steer" && process.env.FAKE_ACP_STEERING !== "off" ? { _meta: { "cognition.ai/midTurnPrompts": true } } : {}),
               ...(capabilityMeta ? { _meta: JSON.parse(capabilityMeta) } : {}),
-              ...(agentName ? { loadSession: true, sessionCapabilities: { resume: true }, auth: { logout: true } } : {}),
-              ...(closesSessions || deletesSessions
-                ? { sessionCapabilities: { ...(closesSessions ? { close: {} } : {}), ...(deletesSessions ? { delete: {} } : {}),
+              ...(agentName ? { loadSession: true, auth: { logout: true } } : {}),
+              ...(agentName || closesSessions || deletesSessions
+                ? { sessionCapabilities: {
+                  ...(agentName ? { resume: true } : {}),
+                  ...(closesSessions ? { close: {} } : {}),
+                  ...(deletesSessions ? { delete: {} } : {}),
                   ...(mode === "background-wake" ? { ...(process.env.FAKE_ACP_NO_CLOSE === "1" ? {} : { close: {} }),
-                    ...(process.env.FAKE_ACP_NO_FORK === "1" ? {} : { fork: {} }) } : {}) } }
+                    ...(process.env.FAKE_ACP_NO_FORK === "1" ? {} : { fork: {} }) } : {}),
+                } }
                 : {}),
               ...(acceptsImages ? { promptCapabilities: { image: true } } : {}),
               ...(mcpTransports.length ? { mcpCapabilities: { http: mcpTransports.includes("http"), sse: mcpTransports.includes("sse") } } : {}),
@@ -1213,7 +1413,30 @@ function handle(msg: any) {
         }
         apiKeyAuthenticated = true;
       }
+      if (process.env.FAKE_ACP_DROID_SIGNIN === "1") {
+        pendingDroidSignInId = msg.id;
+        pendingAskQuestionId = 9400;
+        out({
+          jsonrpc: "2.0",
+          id: pendingAskQuestionId,
+          method: "elicitation/create",
+          params: {
+            mode: "url",
+            url: "https://app.factory.ai/pair?code=TEST",
+            message: "Pair this Droid CLI.",
+          },
+        });
+        break;
+      }
       result(msg.id, {});
+      break;
+    case "_x.ai/compact_conversation":
+    case "x.ai/compact_conversation":
+      if (process.env.FAKE_ACP_COMPACT !== "1") {
+        out({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "method not found" } });
+        break;
+      }
+      void compactHold(msg).then((held) => { if (!held) result(msg.id, compactAck()); });
       break;
     case "_x.ai/mcp/list":
       // Like Grok: the servers this session accepted, then any native ones from its own config.
@@ -1256,7 +1479,8 @@ function handle(msg: any) {
         ...(mdls ? { models: mdls } : {}),
         ...(sm ? { modes: sm } : {}),
       }, "session/new", liveSession);
-      if (mode === "hermes-steer") advertiseHermesCommands(liveSession);
+      advertiseAvailableCommands(liveSession);
+      advertiseCompact(liveSession);
       // Like kiro-cli: session/new answers with its cached models, and the rest arrive in an update once its catalog loads.
       const lateModels = listedModels(process.env.FAKE_ACP_LATE_MODELS ?? "");
       if (lateModels.length) {
@@ -1348,10 +1572,19 @@ function handle(msg: any) {
       if (process.env.FAKE_ACP_LOAD_UNANSWERED === "1") break;
       const sm = sessionModesPayload();
       resultAndConfigUpdates(msg.id, { ...(opts ? { configOptions: opts } : {}), ...(mdls ? { models: mdls } : {}), ...(sm ? { modes: sm } : {}) }, "session/load", msg.params.sessionId);
-      if (mode === "hermes-steer") advertiseHermesCommands(msg.params.sessionId);
+      advertiseAvailableCommands(msg.params.sessionId);
+      advertiseCompact(String(msg.params?.sessionId ?? liveSession));
       break;
     }
     case "session/resume": {
+      if (process.env.FAKE_ACP_LOAD_ERROR) {
+        out({ jsonrpc: "2.0", id: msg.id, error: JSON.parse(process.env.FAKE_ACP_LOAD_ERROR) });
+        break;
+      }
+      if (process.env.FAKE_ACP_LOAD_NULL) {
+        result(msg.id, null);
+        break;
+      }
       if (rejectLiveLoadFile && existsSync(rejectLiveLoadFile) && liveSession === msg.params?.sessionId) {
         out({
           jsonrpc: "2.0",
@@ -1368,6 +1601,7 @@ function handle(msg: any) {
       const sm = sessionModesPayload();
       liveSession = typeof msg.params?.sessionId === "string" ? msg.params.sessionId : liveSession;
       result(msg.id, { ...(opts ? { configOptions: opts } : {}), ...(mdls ? { models: mdls } : {}), ...(sm ? { modes: sm } : {}) });
+      if (liveSession) advertiseAvailableCommands(liveSession);
       break;
     }
     // droid sets model/autonomy here, not via argv. Recorded beside FAKE_ACP_DUMP; last writer wins.
@@ -1537,13 +1771,21 @@ function handle(msg: any) {
         if (process.env.FAKE_ACP_PROMPT_STDERR_THEN === "hang") return;
       }
       if (failRpc(msg)) return;
+      if (process.env.FAKE_ACP_COMPACT === "1" && compactPromptText(msg).trim() === "/compact") {
+        void compactHold(msg).then((held) => { if (!held) result(msg.id, process.env.FAKE_ACP_COMPACT_STOP ? { stopReason: process.env.FAKE_ACP_COMPACT_STOP } : { stopReason: "end_turn" }); });
+        return;
+      }
+      if (process.env.FAKE_ACP_AUTO_COMPACT === "1" || (process.env.FAKE_ACP_AUTO_COMPACT_FILE && existsSync(process.env.FAKE_ACP_AUTO_COMPACT_FILE))) {
+        out({ jsonrpc: "2.0", method: "_x.ai/session_notification", params: { sessionId: msg.params?.sessionId,
+          update: { sessionUpdate: "auto_compact_completed", tokens_after: 12_000 } } });
+      }
       if (mode === "kimi-log") return kimiLogPrompt(msg);
       if (mode === "dsh-log") return dshLogPrompt(msg);
       if (mode === "hermes-steer") {
         hermesPrompt(msg);
         return;
       }
-      if (mode === "opencode-steer" || mode === "devin-steer" || mode === "grok-steer" || mode === "agy-steer") {
+      if (mode === "opencode-steer" || mode === "devin-steer" || mode === "prompt-steer" || mode === "grok-steer" || mode === "agy-steer") {
         gatedPrompt(msg);
         return;
       }
@@ -2019,6 +2261,8 @@ function handle(msg: any) {
         });
       } else if (mode === "interleave") playInterleaveTurn();
       else if (mode === "reasoning-only") playReasoningTurn();
+      else if (mode === "agy-subagents") playAgySubagentsTurn(String(msg.params?.sessionId ?? liveSession ?? ""));
+      else if (mode === "agy-swarm") playAgySwarmTurn(String(msg.params?.sessionId ?? liveSession ?? ""));
       else if (mode !== "empty-reply") playTurn();
       if (mode === "safe-agent-reads" && agentsMcp) {
         const entry = agentsMcp;
@@ -2120,6 +2364,23 @@ function handle(msg: any) {
         });
         return;
       }
+      if (mode === "elicitation") {
+        pendingAskQuestionId = 9300;
+        hangingPromptId = msg.id;
+        onAskQuestionAnswered = () => {
+          if (hangingPromptId === null) return;
+          hangingPromptId = null;
+          out({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { text: "answered the question" } } } });
+          complete();
+        };
+        out({
+          jsonrpc: "2.0",
+          id: pendingAskQuestionId,
+          method: "elicitation/create",
+          params: process.env.FAKE_ACP_ASK_PARAMS ? JSON.parse(process.env.FAKE_ACP_ASK_PARAMS) : { mode: "form", requestedSchema: { type: "object", properties: {} } },
+        });
+        return;
+      }
       if (mode === "ask-question") {
         const ask = () => {
           pendingAskQuestionId = 9300;
@@ -2142,7 +2403,10 @@ function handle(msg: any) {
           setTimeout(ask, 300);
           return;
         }
+        hangingPromptId = msg.id;
         onAskQuestionAnswered = () => {
+          if (hangingPromptId === null) return;
+          hangingPromptId = null;
           out({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { text: "answered the question" } } } });
           complete();
         };
@@ -2156,6 +2420,9 @@ function handle(msg: any) {
       sessionSteering(msg);
       break;
     case "session/cancel":
+      if (typeof msg.params?.sessionId === "string" && hangingCompacts.has(msg.params.sessionId) && process.env.FAKE_ACP_IGNORE_CANCEL !== "1") {
+        hangingCompacts.delete(msg.params.sessionId);
+      }
       if (gatedTurn) {
         for (const id of gatedTurn.pending) result(id, { stopReason: "cancelled", _meta: {} });
         gatedTurn = null;

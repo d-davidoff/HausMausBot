@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { codexConfigMcp, codexConfigMcpServerNames, codexConfigRunsServer, codexMcpDisableArgs, mcpServerNamesInToml, mountedMcpServerName } from "./codex-mcp-names.ts";
+import { codexConfigMcp, codexConfigMcpServerNames, codexConfigRunsServer, codexMcpDisableArgs, configuredMcpServerName, mcpServerNamesInToml, mountedMcpServerName, namedMcpMounts } from "./codex-mcp-names.ts";
 
 import { parseToml } from "../toml-lite.ts";
 
@@ -50,11 +50,24 @@ describe("codexConfigMcpServerNames", () => {
   });
 });
 
+describe("namedMcpMounts", () => {
+  it("gives every server a name of its own, one that looks like a moved one included", () => {
+    expect(namedMcpMounts([["wiki", 1], ["wiki_openmausbot", 2], ["notes", 3]], ["wiki"])).toEqual([
+      { name: "wiki", mountName: "wiki_openmausbot", server: 1 },
+      { name: "wiki_openmausbot", mountName: "wiki_openmausbot_openmausbot", server: 2 },
+      { name: "notes", mountName: "notes", server: 3 },
+    ]);
+  });
+});
+
 describe("mountedMcpServerName", () => {
   it("keeps a free name and moves a taken one aside deterministically", () => {
     expect(mountedMcpServerName("notes", new Set())).toBe("notes");
     expect(mountedMcpServerName("fibery", new Set(["fibery"]))).toBe("fibery_openmausbot");
     expect(mountedMcpServerName("fibery", new Set(["fibery", "fibery_openmausbot"]))).toBe("fibery_openmausbot2");
+  });
+
+  it("leads back to the configured server, one whose own name looks like a moved one included", () => {
   });
 });
 
@@ -125,5 +138,21 @@ describe("Codex literal MCP override keys", () => {
       "-c", "mcp_servers.notes.enabled=false", "-c", "mcp_servers.plain-name.enabled=false",
     ]);
     expect(codexMcpDisableArgs(new Set())).toEqual([]);
+  });
+});
+
+describe("configuredMcpServerName", () => {
+  it("names the configured server behind codex's own name for it", () => {
+    const mounts = [{ name: "notes", mountName: "notes" }, { name: "linear", mountName: "linear_openmausbot" }];
+    const configured = ["notes", "linear", "sentry"];
+    expect(configuredMcpServerName("notes", configured, mounts)).toBe("notes");
+    expect(configuredMcpServerName("linear_openmausbot", configured, mounts)).toBe("linear");
+    expect(configuredMcpServerName("sentry", configured, mounts)).toBe("sentry");
+  });
+
+  it("does not take config.toml's server for the configured one it forced to rename", () => {
+    expect(configuredMcpServerName("linear", ["linear"], [{ name: "linear", mountName: "linear_openmausbot" }])).toBeUndefined();
+    expect(configuredMcpServerName("unknown", ["linear"], [])).toBeUndefined();
+    expect(configuredMcpServerName(undefined, ["linear"], [])).toBeUndefined();
   });
 });

@@ -2863,6 +2863,9 @@ body {
 :root:not([data-chat-width]) [data-team-chat] {
   --chat-column-max: 65rem;
 }
+:root:not([data-chat-width]) [data-team-chat][data-room-feed] {
+  --chat-column-max: 45rem;
+}
 [data-team-chat] {
   --chat-reply-pad: 8px 12px;
   --chat-card-radius: 18px;
@@ -3117,6 +3120,19 @@ body {
 [class*="scrollbar-width:none"],
 [class*="scrollbar]:hidden"] {
   scrollbar-width: none;
+}
+
+@keyframes place-opening-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes place-opening-progress {
+  from { transform: translateX(0); }
+  to { transform: translateX(200%); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-motion="true"]) .place-opening { animation: place-opening-in 140ms ease-out; }
+  :root:not([data-reduced-motion="true"]) .place-opening-progress { animation: place-opening-progress 950ms ease-in-out infinite alternate; }
 }
 
 .ui-progress-value, .ui-browser-load { transform-origin: left; }
@@ -5032,7 +5048,7 @@ button:disabled.bg-danger {
   :root:is([data-skin="midnight"], [data-skin="classic-midnight"])[data-chat-tabs-frame] { --color-frame: #0a0a0a; }
   :root:is([data-skin="midnight"], [data-skin="classic-midnight"])[data-chat-tabs-frame] :is([data-sidebar], [data-places-rail], [data-chathead-tabs]) { --color-panel: var(--color-frame); }
   :root[data-chat-tabs-frame="simple"] [data-sidebar-top-row="simple"] { padding-top: 14px; }
-  :root[data-chat-tabs-frame="simple"] [data-sidebar-top-row="simple"] :is([data-rail-toggle], [data-sidebar-top-buttons] button.size-9) { width: 32px; height: 32px; }
+  :root[data-chat-tabs-frame="simple"] [data-sidebar-top-row="simple"] [data-sidebar-top-buttons] button.size-9 { width: 32px; height: 32px; }
   [data-chathead-tabs] [data-chathead-row] { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; height: 100%; }
   [data-chathead-tabs] [data-chathead-identity] { grid-column: 2; justify-self: stretch; align-self: stretch; -webkit-app-region: drag !important; }
   [data-chathead-tabs] [data-chathead-identity] > :not([data-thread-tabs], [data-chathead-status], [data-bot-view-switcher]) { display: none; }

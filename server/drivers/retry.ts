@@ -52,7 +52,7 @@ const TRANSIENT_PATTERNS: Array<{ pattern: RegExp; reason: TransientReason }> = 
  * says "You've hit your weekly limit · resets …", "…your session limit", "…your Opus limit", "…your
  * team's shared budget", "You're out of usage credits", "You're out of extra usage". An Anthropic API key at the
  * spend limit its owner set answers HTTP 400 "You have reached your specified API usage limits". */
-export const USAGE_LIMIT = /\busage limit\b|\breached your (?:specified )?(?:API )?usage limits\b|\bhit your (?:(?!rate\b)[\w'’-]+ ){0,3}(?:limit|budget)\b|\b(?:weekly|daily|monthly|subscription|usage|session|5-hour) limit reached\b|\bout of (?:usage(?: credits)?|extra usage|credits)\b/i;
+export const USAGE_LIMIT = /(?<!\bnot\s+(?:your\s+|a\s+)?)\busage limit\b|\breached your (?:specified )?(?:API )?usage limits\b|\bhit your (?:(?!rate\b)[\w'’-]+ ){0,3}(?:limit|budget)\b|\b(?:weekly|daily|monthly|subscription|session|5-hour) limit reached\b|\bout of (?:usage(?: credits)?|extra usage|credits)\b/i;
 
 /** An engine that cannot run the model it was given, whatever the turn: OpenCode 2.2.5 answers session/prompt for a model
  * it has no route to with `{code: -32603, message: "Internal error: Unsupported package for <provider>/<model>: …",
@@ -274,7 +274,7 @@ export function computeBackoff(attempt: number, random: () => number = Math.rand
   return Math.round(base - jitter + random() * jitter * 2);
 }
 
-/** The longest single wait a provider's Retry-After is followed for. With RETRY_MAX_ATTEMPTS it bounds a turn's waiting to two minutes. */
+/** The longest single wait a provider's Retry-After is followed for. With RETRY_MAX_ATTEMPTS it bounds the waiting for one model request, and so for each step of a turn, to two minutes. */
 export const RETRY_AFTER_MAX_MS = 60_000;
 
 /** The wait a 429 or 503 asks for: `retry-after-ms` (OpenAI and Azure OpenAI send it) before RFC 9110 `Retry-After`,

@@ -8,6 +8,7 @@ import type { SendTurnInput } from "../contracts.ts";
 import { cloudRole } from "../bot-box/detect.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { MESSAGE_FILE_MAX_BYTES } from "../message-file.ts";
+import { toolResult } from "../tool-result-receipt.ts";
 import { augmentedPath } from "../env-path.ts";
 import { mcpCommandEnvironment } from "../mcp-environment.ts";
 import { cloudHomeConfigured } from "../cloud-home.ts";
@@ -21,6 +22,7 @@ import { chatImage, type ChatImagePart } from "./chat-images.ts";
 import { CALL_TOOL, DESCRIBE_TOOL, SEARCH_TOOL, ToolDirectory, directoryCallTarget, isDirectoryTool, type CatalogTool, type DirectoryResult } from "../mcp-directory.ts";
 import { AppObserver, modelVisible, withUiExtension } from "../mcp-app-observer.ts";
 import { appMountFor, mcpStdioServer } from "../mcp-gate-config.ts";
+import { directStart } from "../mcp-inline-start.ts";
 import { REMOTE_MCP_STARTUP_MS, remoteMcpSpec, sameRemoteServerKey } from "../mcp-http.ts";
 import { MAX_MCP_SERVERS_TOTAL } from "../mcp-registry.ts";
 import { startSlots } from "../start-slots.ts";
@@ -46,7 +48,7 @@ export interface ChatToolDefinition {
   type: "function";
   function: { name: string; description: string; parameters: Record<string, unknown> };
 }
-export interface ChatToolResult { text: string; ok: boolean; images?: ChatImagePart[] }
+export interface ChatToolResult { text: string; ok: boolean; images?: ChatImagePart[]; resultReceipt?: ReturnType<typeof toolResult> }
 /** How a call is shown and granted. A grant names the exact tool on the server as launched; the
  * person's own computer never gets a session-wide one. */
 export interface ChatToolCallView { title: string; /** mcp__<server>__<tool>: the name a saved grant knows it by. */ permissionTool?: string; input: Record<string, unknown>; ask: boolean; grant?: string }
@@ -62,6 +64,8 @@ export interface TrimmedChatMcpServer { server: string; listed: number; of: numb
 export interface ChatToolSession {
   definitions: ChatToolDefinition[];
   skipped: SkippedChatMcpServer[];
+  /** The configured servers that did not start so far, also those the turn has not joined yet. */
+  failedToStart: readonly string[];
   trimmed: TrimmedChatMcpServer[];
   merged: MergedChatMcpServers[];
   budget: ToolBudget;
@@ -217,9 +221,10 @@ export class ChatMcpClient {
     this.configured = Object.values(server.env).filter((value) => value.length >= 6);
     try {
       // The desktop shell inherits Finder's bare PATH, where `npx`-style servers cannot find `node`.
-      this.child = spawnCli(server.command, server.args, {
-        stdio: ["pipe", "pipe", "pipe"], env: chatMcpEnvironment(server.env),
-        ...(configured ? { box: { allowEnv: Object.keys(server.env), configured: true } } : {}),
+      const start = configured ? directStart(server) : server;
+      this.child = spawnCli(start.command, start.args, {
+        stdio: ["pipe", "pipe", "pipe"], env: chatMcpEnvironment(start.env),
+        ...(configured ? { box: { allowEnv: Object.keys(server.env), configured: true, ...(start === server ? {} : { configuredArgs: server.args }) } } : {}),
       }, "bot");
     } catch { throw new Error("MCP server could not start; check its command and installation"); }
     this.child.stdout.setEncoding("utf8");
@@ -594,7 +599,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
   for (const group of firstOf.values()) if (group.same.length) merged.push(group);
   if (servers.length - builtIns > MAX_MCP_SERVERS_TOTAL) throw new Error(`MCP server count exceeds the ${MAX_MCP_SERVERS_TOTAL}-server limit`);
   const clients: ChatMcpTransport[] = [];
-  const skipped: SkippedChatMcpServer[] = [];
+  const skipped: SkippedChatMcpServer[] = [], failedToStart: string[] = [];
   const trimmed: TrimmedChatMcpServer[] = [];
   const started = new Map<string, ChatMcpTransport>();
   // By mount index too: a configured server may share a built-in's name, and a failed mount closes only its own client.
@@ -786,7 +791,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
       if (signal.aborted || closed) throw aborted();
       const joinsLater = !waitAll && !waited(index);
       const budgetMs = searchable.has(name) ? REMOTE_MCP_STARTUP_MS : index < builtIns ? (descriptor === agentsServer ? agentsMs : startupMs)
-        : Math.max(configuredStartupMs, (joinsLater && startCheckTimeout(descriptor.command)) || 0);
+        : Math.max(configuredStartupMs, (joinsLater && startCheckTimeout(descriptor)) || 0);
       const direct = index < builtIns ? tryCreateDirectMcpClient(descriptor, chatMcpEnvironment(descriptor.env)) : null;
       const lazyKey = !direct && index < builtIns && LAZY_BUILT_INS.has(name) ? lazyCatalogKey(name, descriptor) : undefined;
       const cachedLazy = lazyKey ? builtInLazyCatalog.get(lazyKey) : undefined;
@@ -827,7 +832,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
       if (mounts[index] === undefined && (index < builtIns || waitAll || waited(index)) === first) mounts[index] = index < builtIns ? start(index) : slot(() => start(index));
     }
     const settled = mounts.map((mount, index) => mount.then((value) => { outcomes[index] = { status: "fulfilled", value }; },
-      (reason: unknown) => { outcomes[index] = { status: "rejected", reason }; }).then(() => options.onSettled?.(servers[index]![0])));
+      (reason: unknown) => { outcomes[index] = { status: "rejected", reason }; if (index >= builtIns && !closed && !signal.aborted) failedToStart.push(servers[index]![0]); }).then(() => options.onSettled?.(servers[index]![0])));
     await Promise.all(settled.filter((_, index) => waitAll || waited(index)));
     const rest = settled.filter((_, index) => !(waitAll || waited(index)));
     if (rest.length && options.graceMs) await settledWithin(Promise.all(rest), options.graceMs, signal);
@@ -903,8 +908,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
       if (signal.aborted || callSignal.aborted) throw aborted();
       if (!object(result) || !Array.isArray(result.content) || (result.isError !== undefined && typeof result.isError !== "boolean")) throw new Error("MCP tool returned an invalid result; execution outcome may be uncertain");
       observers.get(tool.server)?.returned({ name: tool.name, arguments: args }, result);
-      const parts: string[] = [];
-      const images: ChatImagePart[] = [];
+      const parts: string[] = [], images: ChatImagePart[] = [];
       let unsupported = 0;
       for (const item of result.content) {
         if (!object(item) || typeof item.type !== "string" || (item.type === "text" && typeof item.text !== "string")) throw new Error("MCP tool returned invalid content; execution outcome may be uncertain");
@@ -914,10 +918,10 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
       }
       if (result.structuredContent !== undefined) parts.push(JSON.stringify(result.structuredContent));
       if (unsupported) parts.unshift(`[${unsupported} unsupported MCP content item(s) omitted. The operation may have taken effect, but its full result cannot be represented; inspect its state before retrying.]`);
-      const body = parts.join("\n") || (images.length ? "Screenshot captured." : "(empty result)");
+      const body = parts.join("\n") || (images.length ? "Screenshot captured." : "(empty result)"), resultReceipt = toolResult(result);
       const hint = tool.builtInBrowser ? loopbackNavigationHint(tool.name, args, body) : "";
-      return { text: await savedOrBounded(body, chatToolName(tool.server, tool.name), resultFolder, scrub) + hint, ok: result.isError !== true && unsupported === 0,
-        ...(images.length ? { images } : {}) };
+      return { text: await savedOrBounded(body, chatToolName(tool.server, tool.name), resultFolder, scrub) + hint,
+        ok: result.isError !== true && unsupported === 0, ...(images.length ? { images } : {}), resultReceipt };
     } catch (error) {
       const reason = error instanceof Error ? error.message : "MCP transport failed; execution outcome may be uncertain";
       if (tool.readOnly === true && !tool.required && reason === REQUEST_TIMED_OUT && !signal.aborted && !callSignal.aborted) {
@@ -963,7 +967,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
     return { ok: true, text: HOST_COMPUTER_READY };
   };
   return {
-    definitions, skipped, trimmed, merged, budget, validate, view, isReadOnly, close,
+    definitions, skipped, failedToStart, trimmed, merged, budget, validate, view, isReadOnly, close,
     listedServers: () => [...new Set([...registered.values()].map((tool) => tool.server))],
     async refit(limit) {
       if (closed || signal.aborted) throw new ChatToolSessionError("MCP session closed");

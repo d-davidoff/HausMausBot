@@ -80,7 +80,7 @@ describe("claudeCompactionDisabled", () => {
 describe("compactConversation", () => {
   const bot = { id: "bot" } as BotRecord;
   const thread = "thread";
-  function setup(options: { tokens: number; nativeCompaction?: boolean; engineCompactionOn?: boolean; engineCompact?: boolean | "stale"; compactAt?: number;
+  function setup(options: { tokens: number; nativeCompaction?: boolean; manualCompaction?: boolean; engineCompactionOn?: boolean; engineCompact?: boolean | "stale"; compactAt?: number; summaryTimeoutMs?: number;
     generateText?: ConversationCompactionDeps["generateText"]; claimIsCurrent?: () => boolean; resumes?: boolean; applied?: string; record?: { by?: string; tokensBefore?: number } }) {
     const messages: Message[] = ["one", "two", "three", "four"].flatMap((word, index) => [
       { id: `u${index}`, role: "user", kind: "text", text: `ask ${word}`, at: index * 2 } as Message,
@@ -97,7 +97,7 @@ describe("compactConversation", () => {
         patchTask: (_botId: string, _threadId: string, patch: Record<string, unknown>) => { patches.push(patch); return undefined as never; },
         appendMessage: (_threadId: string, message: Partial<Message>) => { const made = { id: `m${messages.length}`, ...message } as Message; messages.push(made); return made; },
       } as never,
-      context: () => (options.compactAt === undefined ? undefined : { compactAt: options.compactAt }),
+      context: () => (options.compactAt === undefined && options.summaryTimeoutMs === undefined ? undefined : { ...(options.compactAt === undefined ? {} : { compactAt: options.compactAt }), ...(options.summaryTimeoutMs === undefined ? {} : { summaryTimeoutMs: options.summaryTimeoutMs }) }),
       directContext: (_bot, _thread, all) => all.filter((m) => m.kind === "text").map((m) => ({ id: m.id, role: m.role === "user" ? "user" as const : "assistant" as const, text: m.text ?? "" })),
       latestCompaction: () => (options.applied ? { id: options.applied, summary: "", ...options.record } : undefined) as never,
       nativeCompactTokens: () => 200_000,
@@ -116,7 +116,7 @@ describe("compactConversation", () => {
       idleFraction: 0.85,
       summarizing: (threadId, active) => { if (threadId === thread) summarizing.push(active); },
     };
-    const instance = { instanceId: "engine", driverKind: "claudeAgent", adapter: { capabilities: { nativeCompaction: options.nativeCompaction ?? true } } };
+    const instance = { instanceId: "engine", driverKind: "claudeAgent", adapter: { capabilities: { nativeCompaction: options.nativeCompaction ?? true, manualCompaction: options.manualCompaction } } };
     const run = (manual: boolean) => createConversationCompaction(deps)({ bot, threadId: thread, generation: "g", instance, model: "model", excludedIds: new Set(), manual });
     const folds = () => messages.filter((m) => m.kind === "compaction");
     const notes = () => messages.filter((m) => m.kind === "activity" && m.tool?.ok === false);
@@ -131,6 +131,18 @@ describe("compactConversation", () => {
     await fed.run(false);
     expect(fed.folds()).toHaveLength(1);
     expect(fed.folds()[0]!.compaction).toMatchObject({ by: "harness", tokensBefore: 164_274 });
+  });
+
+  it("uses the configured summary timeout for the production fold and falls back when it expires", async () => {
+    let signal: AbortSignal | undefined;
+    const timed = setup({ tokens: 191_000, summaryTimeoutMs: 15, generateText: () => (_prompt, options) => {
+      signal = options?.signal;
+      return new Promise<string>((_resolve, reject) => signal!.addEventListener("abort", () => reject(signal!.reason), { once: true }));
+    } });
+    await timed.run(false);
+    expect(signal?.aborted).toBe(true);
+    expect(timed.folds()).toHaveLength(1);
+    expect(timed.folds()[0]!.compaction?.summary).toContain("Historical excerpts");
   });
 
   it("folds a session that reached the backstop: its engine did not compact", async () => {
@@ -164,6 +176,16 @@ describe("compactConversation", () => {
     await fed.run(true);
     expect(fed.asked).toEqual([]);
     expect(fed.folds()).toHaveLength(1);
+  });
+  it("still folds automatically when the engine only offers manual compaction, and Compact now asks that engine", async () => {
+    const automatic = setup({ tokens: 164_274, nativeCompaction: false, manualCompaction: true });
+    await automatic.run(false);
+    expect(automatic.asked).toEqual([]);
+    expect(automatic.folds()).toHaveLength(1);
+    const asked = setup({ tokens: 50_000, nativeCompaction: false, manualCompaction: true, engineCompact: true });
+    await asked.run(true);
+    expect(asked.asked).toEqual(["engine"]);
+    expect(asked.folds()).toHaveLength(0);
   });
   it("asks the engine with what its compaction is checked against, and folds nothing when the engine compacted but the conversation moved on", async () => {
     const stale = setup({ tokens: 50_000, engineCompact: "stale", resumes: false });

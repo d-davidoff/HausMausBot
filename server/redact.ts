@@ -5,7 +5,7 @@ const SECRET_EXACT_NAMES = new Set(["pwd", "passphrase", "credential", "credenti
 
 export function isSecretName(name: string): boolean {
   const lower = name.toLowerCase();
-  if (lower === "omb_gate_upstream" || lower === "omb_remote_mcp_server" || lower.startsWith("omb_remote_mcp_config_")) return true;
+  if (lower.startsWith("omb_gate_upstream") || lower === "omb_remote_mcp_server" || lower.startsWith("omb_remote_mcp_config_")) return true;
   if (SECRET_EXACT_NAMES.has(lower)) return true;
   if (SECRET_KEY_PARTS.some((part) => lower.includes(part))) return true;
   return /(^|[_.-])keys?$/.test(lower);
@@ -15,8 +15,8 @@ import { mask, redactSecretsInText } from "../shared/redact.ts";
 
 export { addHeldSecretScrubber, addHeldWordScrubber, HELD_SECRET_MASK, heldSecretSources, mask, redactParams, redactSecretsInText, scrubHeldCredentials, scrubHeldSecrets, scrubHeldWords, setHeldSecretMates } from "../shared/redact.ts";
 
-export function redactSecrets(input: unknown, depth = 0): unknown {
-  if (typeof input === "string") return redactSecretsInText(input);
+export function redactSecrets(input: unknown, botId?: string, depth = 0): unknown {
+  if (typeof input === "string") return redactSecretsInText(input, botId);
   if (depth > 12 || input === null || typeof input !== "object") return input;
 
   if (Array.isArray(input)) {
@@ -32,9 +32,9 @@ export function redactSecrets(input: unknown, depth = 0): unknown {
         // A non-secret name does not clear the value: it still gets the content pass.
         return isSecretName(entry.name)
           ? { ...entry, value: mask(entry.value) }
-          : { ...entry, value: redactSecretsInText(entry.value) };
+          : { ...entry, value: redactSecretsInText(entry.value, botId) };
       }
-      return redactSecrets(item, depth + 1);
+      return redactSecrets(item, botId, depth + 1);
     });
   }
 
@@ -44,7 +44,7 @@ export function redactSecrets(input: unknown, depth = 0): unknown {
       out[key] = mask(value);
       continue;
     }
-    out[key] = redactSecrets(value, depth + 1);
+    out[key] = redactSecrets(value, botId, depth + 1);
   }
   return out;
 }

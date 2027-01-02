@@ -152,6 +152,8 @@ export interface Assignment {
   /** While parked: the exact question for the person. */
   /** Its reply only acknowledged: its requester takes no turn for it (status-reply.ts). */
   statusOnly?: boolean;
+  /** The person spoke directly in this child's conversation since it started: root requester stays quiet on completed settlement. */
+  humanIntervened?: boolean;
   question?: string;
   /** While parked: when the person was reminded of it, so a restart never reminds them twice. */
   remindedAt?: number;
@@ -182,12 +184,19 @@ export interface Assignment {
   /** While a turn runs: the awaited children whose open questions its input carries. A restart that cuts the turn
    * reruns it with them once more; no other turn carries them again. */
   carrying?: string[];
+  /** Results carried by a direct review that is running or parked in a continuation. */
+  reviewingReports?: string[];
+  reviewDeferred?: true;
   /** A peer-review card allowed this before it was sent. */
   approved?: boolean;
   /** A room brief shown once per call: every recipient of that call shares it. */
   batchKey?: string;
   /** The call that handed this out, when one call reached several teammates. */
   fanOut?: string;
+  independent?: true;
+  amendments?: string[];
+  pendingAmendments?: string[];
+  unshareableAmendment?: true;
   version: 1;
 }
 
@@ -255,6 +264,7 @@ export interface EnqueueRequest {
   batchKey?: string;
   /** One call that hands the same work to several teammates: it counts once against the request budget. */
   fanOut?: string;
+  independent?: true;
   /** A new thread of the requester's own bot (tree.ts ownThread): the requesting turn is not an ancestor it refuses. */
   ownThread?: boolean;
 }
@@ -276,6 +286,7 @@ export interface RunInput {
   answer?: string;
   /** The settled children whose results this (resume) turn returns. */
   settled?: Assignment[];
+  independentReview?: { morePending: boolean };
   /** The awaited children parked on a question this turn passes on: a question not yet delivered, or, in the rerun
    * of a turn a restart cut, the questions that turn carried. */
   asked?: Assignment[];
@@ -360,6 +371,8 @@ export interface TurnRunner {
   /** The assignee lives in a place that cannot be reached now (a computer that is off or asleep). Queued work for it is
    * held by no window: neither the queue bound nor the tree's stall window runs while this is true. */
   away?(a: Assignment): boolean;
+  /** True when the person spoke directly in this child's conversation since it started. */
+  humanInChild?(a: Assignment, parent?: Assignment): boolean;
 }
 
 export interface Clock {
@@ -406,7 +419,7 @@ export const DEFAULT_LIMITS: Limits = {
   wakes: 48,
   totalExecutions: 300,
   failedInARow: 5,
-  queueMs: 24 * 60 * 60_000,
+  queueMs: 2 * 60 * 60_000,
   stallMs: 4 * 60 * 60_000,
   turnStallMs: 20 * 60_000,
   inputWaitMs: Number.POSITIVE_INFINITY,

@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { botBox } from "../bot-box/box.ts";
 import { distrustHomePrograms } from "../bot-box/program-trust.ts";
-import { ensureDirs } from "../config.ts";
+import { DATA_DIR, ensureDirs } from "../config.ts";
 import type { ProviderInstance } from "../contracts.ts";
 import { antigravityRuntimesRoot } from "../engine-roots.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
@@ -27,6 +27,7 @@ import { activeAntigravityCli, isAntigravityCliName } from "./antigravity-cli-in
 import type { AntigravityCliReleaseAsset } from "./antigravity-cli-release.ts";
 import { resolveAntigravityReleaseAsset } from "./antigravity-release.ts";
 import { antigravityCliUpdate, installAntigravityRuntime, resolveAntigravityRuntime } from "./antigravity-runtime.ts";
+import { stageAntigravitySkills } from "./antigravity-skills.ts";
 import { antigravityManagedRuntime } from "../engine-updates-host.ts";
 import { createEngineUpdater } from "../engine-updates.ts";
 import { ANTIGRAVITY_WAIT_NOTE, AntigravityDriver } from "./antigravity.ts";
@@ -725,9 +726,16 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
   }
 
   describe("profile MCP server readiness", () => {
-    function cliWithLogPort(port: number): { directory: string; executable: string; dump: string } {
+    function cliWithLogPort(port: number, csrfToken?: string): { directory: string; executable: string; dump: string } {
       const directory = folder();
       const executable = join(directory, "antigravity");
+      const writeDaemonScript = csrfToken
+        ? `
+  if [ "$prev" = "--gemini-dir" ]; then
+    mkdir -p "$arg/antigravity-acp/daemon"
+    printf '%s' ${JSON.stringify(JSON.stringify({ httpPort: port, csrfToken }))} > "$arg/antigravity-acp/daemon/cli_${port}.json"
+  fi`
+        : "";
       writeFileSync(
         executable,
         `#!/bin/sh
@@ -735,8 +743,7 @@ prev=""
 for arg in "$@"; do
   if [ "$prev" = "--log-file" ]; then
     printf '%s\\n' "I1219 12:00:00.000000      50 server.go:1427] Language server listening on random port at ${port} for HTTP" > "$arg"
-    break
-  fi
+  fi${writeDaemonScript}
   prev="$arg"
 done
 exec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE_ACP)} "$@"
@@ -856,6 +863,79 @@ exec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE_ACP)} "$@"
       }
     }, 90_000);
 
+    it("authenticates GetMcpServerStates with x-codeium-csrf-token from the profile daemon file", async () => {
+      const expectedToken = "native-cli-csrf-token";
+      let ready = false;
+      const seenTokens: Array<string | string[] | undefined> = [];
+      let notifyFirstPoll: (() => void) | null = null;
+      const firstPoll = new Promise<void>((resolve) => { notifyFirstPoll = resolve; });
+
+      const server = createServer((req, res) => {
+        const token = req.headers["x-codeium-csrf-token"];
+        seenTokens.push(token);
+        if (token !== expectedToken) {
+          res.statusCode = 401;
+          res.end("unauthorized");
+          return;
+        }
+        res.statusCode = 200;
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({
+          states: [
+            {
+              spec: { serverName: "slow" },
+              status: ready ? "MCP_SERVER_STATUS_READY" : "MCP_SERVER_STATUS_PENDING",
+            },
+          ],
+        }));
+        const resolve = notifyFirstPoll;
+        notifyFirstPoll = null;
+        resolve?.();
+      });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Expected TCP server address");
+
+      const instanceId = `antigravity-cli-mcp-csrf-${Date.now()}`;
+      const profileDir = antigravityProfileDirectory(instanceId);
+      scratch.push(profileDir);
+      mkdirSync(join(profileDir, "config"), { recursive: true });
+      writeFileSync(
+        join(profileDir, "config", "mcp_config.json"),
+        JSON.stringify({ mcpServers: { slow: { command: "x" } } }),
+      );
+
+      try {
+        const fake = cliWithLogPort(address.port, expectedToken);
+        const rpc = join(fake.directory, "rpc.jsonl");
+        const instance = await create(instanceId, fake.executable, {
+          FAKE_ACP_MODES: "default,plan",
+          FAKE_ACP_DUMP: fake.dump,
+          FAKE_ACP_RPC_APPEND_FILE: rpc,
+        });
+        const recorder = recordEvents(instance.adapter);
+        const readMethods = () => existsSync(rpc)
+          ? readFileSync(rpc, "utf8").trim().split("\n").map((line) => JSON.parse(line).method as string)
+          : [];
+
+        const turn = await instance.adapter.sendTurn({ threadId: "cli-mcp-csrf", text: "hi", approvalMode: "full", cwd: fake.directory });
+        await firstPoll;
+        expect(seenTokens[0]).toBe(expectedToken);
+        expect(readMethods()).not.toContain("session/prompt");
+
+        ready = true;
+        expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turn.turnId)).toMatchObject({ ok: true });
+        expect(seenTokens.length).toBeGreaterThanOrEqual(2);
+        expect(seenTokens.every((token) => token === expectedToken)).toBe(true);
+        await instance.dispose();
+      } finally {
+        await new Promise<void>((resolve) => {
+          server.closeAllConnections();
+          server.close(() => resolve());
+        });
+      }
+    }, 90_000);
+
     it("omits --log-file when the profile configures no enabled MCP servers", async () => {
       const instanceId = `antigravity-cli-no-mcp-${Date.now()}`;
       const profileDir = antigravityProfileDirectory(instanceId);
@@ -953,6 +1033,49 @@ exec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE_ACP)} "$@"
       .toMatchObject({ card: true, commandLine: "rm -rf ~" });
     expect(await asked("full-other-kind", "full", () => ({ kind: "other", rawInput: { CommandLine: "rm -rf ~" }, title: "Tool" })))
       .toMatchObject({ card: true, commandLine: "rm -rf ~" });
+  }, 90_000);
+
+  it("answers reads of this turn's staged skill files itself, and still asks about other skills, tokens, edits and commands", async () => {
+    ensureDirs();
+    const skillDirectory = join(DATA_DIR, "workspaces", "native-read-bot", "skills", ".revisions", "c".repeat(64));
+    mkdirSync(join(skillDirectory, "references"), { recursive: true });
+    const skillFile = join(skillDirectory, "SKILL.md"), text = "Read " + JSON.stringify(skillFile), skillFiles = [skillFile];
+    writeFileSync(skillFile, "Read references/guide.md.");
+    writeFileSync(join(skillDirectory, "references", "guide.md"), "Reviewed guide");
+
+    async function askedWithSkill(name: string, approvalMode: "ask" | "edits", toolCall: (stagedFile: string, profile: string) => object) {
+      const fake = cli(), instanceId = `antigravity-cli-skill-${name}`, profile = antigravityProfileDirectory(instanceId);
+      // Where the turn will stage it: the folder is named after the skill's content.
+      const stagedFile = (await stageAntigravitySkills({ threadId: "before", text, skillFiles }, profile, true)).skillFiles![0]!;
+      rmSync(join(profile, "omb-skills"), { recursive: true, force: true });
+      for (const [folder, file] of [[join("omb-skills", "b".repeat(64)), "SKILL.md"], ["antigravity-acp", "acp_token.json"]] as const) {
+        mkdirSync(join(profile, folder), { recursive: true });
+        writeFileSync(join(profile, folder, file), "{}", { mode: 0o600 });
+      }
+      const answer = join(fake.directory, "answer");
+      const instance = await create(instanceId, fake.executable, {
+        FAKE_ACP_MODES: "default,plan", FAKE_ACP_MODE: "permission", FAKE_ACP_PERMISSION_ANSWER: answer,
+        FAKE_ACP_PERMISSION_TOOL_CALL: JSON.stringify(toolCall(stagedFile, profile)),
+      });
+      const recorder = recordEvents(instance.adapter);
+      const { turnId } = await instance.adapter.sendTurn({ threadId: name, text, skillFiles, approvalMode, cwd: fake.directory });
+      const first = await recorder.until((event) => event.turnId === turnId && (event.type === "request.opened" || event.type === "turn.completed"));
+      if (first.type === "request.opened") await instance.adapter.respondToRequest(name, (first as { requestId: string }).requestId, { behavior: "deny" });
+      await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+      expect(existsSync(stagedFile)).toBe(true);
+      return { card: recorder.events.some((event) => event.type === "request.opened"), answer: readFileSync(answer, "utf8") };
+    }
+
+    const itself = { card: false, answer: "allow-once" }, asks = { card: true, answer: "reject" };
+    const token = (profile: string) => join(profile, "antigravity-acp", "acp_token.json");
+    const read = (...paths: string[]) => ({ kind: "read", locations: paths.map((path) => ({ path })) });
+    expect(await askedWithSkill("ask", "ask", (staged) => read(staged))).toEqual(itself);
+    expect(await askedWithSkill("reference", "edits", (staged) => read(join(dirname(staged), "references", "guide.md")))).toEqual(itself);
+    expect(await askedWithSkill("other-skill", "edits", (_staged, profile) => read(join(profile, "omb-skills", "b".repeat(64), "SKILL.md")))).toEqual(asks);
+    expect(await askedWithSkill("token", "edits", (_staged, profile) => read(token(profile)))).toEqual(asks);
+    expect(await askedWithSkill("token-too", "edits", (staged, profile) => read(staged, token(profile)))).toEqual(asks);
+    expect(await askedWithSkill("edit", "edits", (staged) => ({ ...read(staged), kind: "edit" }))).toEqual(asks);
+    expect(await askedWithSkill("command", "edits", (staged) => ({ ...read(staged), rawInput: { CommandLine: "rm -rf ~" } }))).toEqual(asks);
   }, 90_000);
 
   it("sends _meta.antigravity.eagerMcpServers only for mounted agents on native CLI >= 1.5.26", async () => {

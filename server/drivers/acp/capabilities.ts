@@ -14,8 +14,10 @@ export function acpCapabilities(support: AcpSupport): ProviderAdapter["capabilit
     nativeImageInput: support.images === true,
     effortLevels: support.effortLevels,
     modelVariants: support.modelVariants === true,
+    sessionModelVariants: support.modelVariants === true,
     localComputerMcp: support.localComputerFullAccessOnly ? "full-access" : true,
     contextReading: "meter",
+    ...(support.nativeCompaction ? { nativeCompaction: true } : {}),
     engineAdmission: true, ...(support.askTool ? { askTool: { kind: "native" as const, name: support.askTool } } : {}),
     ...(support.steer ? {
       queueing: true,

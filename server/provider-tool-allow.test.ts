@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { providerMcpTool, providerRequestTool, providerResolvedToolAllowKey, providerToolAllowKey, providerToolConfig, savedToolGrant } from "./provider-tool-allow.ts";
+import { providerMcpTool, providerRequestTool, providerResolvedToolAllowKey, providerToolAllowKey, providerToolConfig, savedToolGrant, sendsUnguarded } from "./provider-tool-allow.ts";
 
 describe("provider MCP tool grants", () => {
   it("parses the server and exact tool from provider-facing names", () => {
@@ -42,6 +42,14 @@ describe("provider MCP tool grants", () => {
     expect(providerRequestTool("other", "list issues", servers)).toBeNull();
     expect(providerRequestTool("bash", "Run mcp_linear_list_issues", servers)).toBeNull();
     expect(providerRequestTool("other", "Run mcp_linear_", servers)).toBeNull();
+  });
+
+  it("takes the pair a driver names only for a server the turn mounted", () => {
+    const servers = { linear: null };
+    const summary = 'Allow the linear MCP server to run tool "list_issues"?';
+    expect(providerRequestTool("list_issues", summary, servers, { server: "linear", tool: "list_issues" })).toEqual({ server: "linear", tool: "list_issues" });
+    expect(providerRequestTool("list_issues", summary, {}, { server: "linear", tool: "list_issues" })).toBeNull();
+    expect(providerRequestTool("list_issues", summary, servers)).toBeNull();
   });
 
   it("resolves a flattened name the request reports directly, under the same uniqueness rule", () => {
@@ -92,6 +100,11 @@ describe("provider MCP tool grants", () => {
     const read = providerRequestTool("mcp_mail__get_read_inbox", undefined, { "mail__get": config });
     expect(read).toEqual({ server: "mail__get", tool: "read_inbox" });
     expect(providerResolvedToolAllowKey("claude", read, config)).toMatch(/^provider-tool:claude:mail__get:read_inbox:/);
+  });
+
+  it("tells a send through a server of the person's own from everything else, and from the app's bridges, which hold sends back", () => {
+    const names = ["mcp__gmail__send_email", "mcp__gmail__list_inbox", "mcp__composio__GMAIL_SEND_EMAIL", "mcp__email__send_email", "shell"];
+    expect(names.filter(sendsUnguarded)).toEqual(["mcp__gmail__send_email"]);
   });
 
   it("refuses a flat name a member-personal server and a shorter team prefix both fit", () => {

@@ -2,6 +2,15 @@ import type { Bot, BotAnnouncement } from "./store";
 import { relayLink } from "../lib/relay-server";
 import type { DashboardWidgetVisibility } from "../../shared/wire";
 
+export function taskRoutingSaved(saved: BotAnnouncement, expected: Bot): boolean {
+  return (saved.taskRouting ?? null) === (expected.taskRouting ?? null) &&
+    (["free", "daily", "advanced"] as const).every(name => {
+      const a = saved.taskRoutingTiers?.[name] ?? null, b = expected.taskRoutingTiers?.[name] ?? null;
+      if (a === false || b === false || a === null || b === null) return a === b;
+      return a.instanceId === b.instanceId && a.model === b.model && a.effort === b.effort && a.variant === b.variant;
+    });
+}
+
 export type BotUpdatePatch = Partial<
   Pick<
     Bot,
@@ -62,6 +71,8 @@ export type BotUpdatePatch = Partial<
   uiInterfaceLayout?: Bot["uiInterfaceLayout"] | null;
   computer?: Bot["computer"] | null;
   imageModelSelection?: Bot["imageModelSelection"] | null;
+  taskRouting?: Bot["taskRouting"] | null;
+  taskRoutingTiers?: { [K in "free" | "daily" | "advanced"]?: import("../../shared/model-routing").TaskRoutingTier | null };
   connectorTools?: Bot["connectorTools"] | null;
   connectorScopes?: Bot["connectorScopes"] | null;
   phoneApps?: Bot["phoneApps"] | null;
@@ -80,12 +91,13 @@ export type BotUpdatePatch = Partial<
 
 export type BotStatePatch = Omit<
   BotUpdatePatch,
-  "computer" | "uiInterfaceLayout" | "imageModelSelection" | "connectorTools" | "connectorScopes" | "phoneApps" | "liveOverride" | "defaultBot" | "acknowledgeLocalAuto" | "applyToAllThreads" | "keepThreadModels" | "threadId" | "mainThreadChoice"
+  "computer" | "uiInterfaceLayout" | "imageModelSelection" | "taskRouting" | "connectorTools" | "connectorScopes" | "phoneApps" | "liveOverride" | "defaultBot" | "acknowledgeLocalAuto" | "applyToAllThreads" | "keepThreadModels" | "threadId" | "mainThreadChoice"
 > & {
   uiInterfaceLayout?: Bot["uiInterfaceLayout"];
   mainThreadId?: string;
   computer?: Bot["computer"];
   imageModelSelection?: Bot["imageModelSelection"];
+  taskRouting?: Bot["taskRouting"];
   connectorTools?: Bot["connectorTools"];
   connectorScopes?: Bot["connectorScopes"];
   phoneApps?: Bot["phoneApps"];
@@ -158,6 +170,7 @@ const stateOverlay = (patch: BotUpdatePatch): BotStatePatch => {
     computer,
     uiInterfaceLayout,
     imageModelSelection,
+    taskRouting,
     connectorTools,
     connectorScopes,
     phoneApps,
@@ -172,6 +185,8 @@ const stateOverlay = (patch: BotUpdatePatch): BotStatePatch => {
   else if (computer !== undefined) normalized.computer = computer;
   if (imageModelSelection === null) normalized.imageModelSelection = undefined;
   else if (imageModelSelection !== undefined) normalized.imageModelSelection = imageModelSelection;
+  if (taskRouting === null) normalized.taskRouting = undefined;
+  else if (taskRouting !== undefined) normalized.taskRouting = taskRouting;
   if (defaultBot === null) normalized.defaultBot = undefined;
   else if (defaultBot !== undefined) normalized.defaultBot = defaultBot;
   if (connectorTools === null) normalized.connectorTools = undefined;
@@ -210,6 +225,8 @@ export function createBotPatchQueue(options: BotPatchQueueOptions): BotPatchQueu
       const bot = await options.send(entry.botId, patch, controller.signal, entry.fallback, leaving);
       if (disposed || entry.cancelled) return;
       entry.fallback = bot;
+      // Saved, so it no longer goes over what the page heard since, which may be a later change of the same field.
+      entry.inFlight = {};
       options.onAuthoritative(bot, stateOverlay(entry.pending));
     } catch (caught) {
       if (!disposed && !entry.cancelled) {
@@ -264,7 +281,11 @@ export function createBotPatchQueue(options: BotPatchQueueOptions): BotPatchQueu
         idleWaiters: [],
       };
       entries.set(botId, entry);
+      const pendingTiers = entry.pending.taskRoutingTiers, nextTiers = patch.taskRoutingTiers;
       entry.pending = mergeBotPatch(entry.pending, patch);
+      if (pendingTiers && nextTiers && typeof pendingTiers === "object" && typeof nextTiers === "object") {
+        entry.pending.taskRoutingTiers = { ...pendingTiers, ...nextTiers };
+      }
       if (hasOwn(patch, "approvalMode") && !hasOwn(patch, "applyToAllThreads")) delete entry.pending.applyToAllThreads;
       // A private Full/Custom grant cannot be cancelled once it crosses the Electron bridge.
       const inFlightMode = entry.inFlight.approvalMode;

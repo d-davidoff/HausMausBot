@@ -8,6 +8,7 @@ import { childEnv } from "../testing/omb-env.ts";
 import { ToolResults } from "../tool-results.ts";
 import { waitForExit } from "../testing/cleanup.ts";
 import { fullInputSchema } from "./agents-catalog.ts";
+import { agentsMcp } from "./agents-mcp.ts";
 
 const PROXY = join(dirname(fileURLToPath(import.meta.url)), "agents-proxy.ts");
 const TOKEN = "test-comms-token";
@@ -50,6 +51,8 @@ let lastThreadBody: any = null;
 let threadCalls = 0;
 let threadsList: unknown = { threads: [] };
 let closeReply: unknown = {};
+let handoffReply: { status: number; body: unknown } = { status: 200, body: {} };
+let lastHandoff: { url: string; body: unknown } | null = null;
 let lastCloseBody: unknown = null;
 let lastThreadsUrl = "";
 let threadResponse: unknown = { threadId: "thread-new", title: "QA: PR #1", botId: "bot-asker", botName: "Asker", self: true, state: "running", limit: 3 };
@@ -284,6 +287,17 @@ beforeAll(async () => {
         lastCloseBody = JSON.parse(data || "{}");
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify(closeReply));
+      });
+      return;
+    }
+    if (req.method === "POST" && req.url?.startsWith("/api/internal/handoffs/")) {
+      const url = req.url;
+      let data = "";
+      req.on("data", (c) => (data += c));
+      req.on("end", () => {
+        lastHandoff = { url, body: JSON.parse(data || "{}") };
+        res.writeHead(handoffReply.status, { "content-type": "application/json" });
+        res.end(JSON.stringify(handoffReply.body));
       });
       return;
     }
@@ -653,6 +667,7 @@ describe("agents-proxy MCP surface", () => {
       "list_room_targets",
       "coordinate_bots",
       "assignment_status",
+      "handoff",
       "list_bots",
       "usage_limits",
       "list_rooms",
@@ -716,12 +731,12 @@ describe("agents-proxy MCP surface", () => {
     ]);
     const tool = (name: string) => list.result.tools.find((entry: { name: string }) => entry.name === name);
     const coordinate = tool("coordinate_bots");
-    expect(coordinate.description).toContain("The one way to hand work on");
-    expect(coordinate.description).toContain("Results return here and resume you, so end your turn after sending");
-    expect(coordinate.description).toContain("Never target whoever assigned you this work or anyone above it");
+    expect(coordinate.description).toContain("Use for work a teammate owns");
+    expect(coordinate.description).toContain("Results return here; end your turn after sending");
+    expect(coordinate.description).toContain("Never assign back to your requester or ancestors");
     expect(coordinate.inputSchema.properties.reply.description).toContain("one-way notice");
     expect(coordinate.inputSchema.properties.consult.description).toContain("acting on nothing");
-    expect(Object.keys(coordinate.inputSchema.properties)).toEqual(["group_id", "bot_ids", "message", "reason", "rework", "thread", "title", "in_my_folder", "reply", "consult", "done_when", "answers", "files"]);
+    expect(Object.keys(coordinate.inputSchema.properties)).toEqual(["group_id", "bot_ids", "message", "reason", "rework", "thread", "title", "model_selection", "in_my_folder", "reply", "consult", "done_when", "answers", "amend", "files"]);
     expect(coordinate.inputSchema.properties.thread).toEqual({ type: "string", description: expect.stringContaining("new (its own history and run)") });
     expect(coordinate.inputSchema.properties.reply.enum).toEqual(["resume", "none"]);
     expect(coordinate.inputSchema.properties.consult.type).toBe("boolean");
@@ -1422,6 +1437,32 @@ describe("agents-proxy MCP surface", () => {
     }
   });
 
+  it("handoff says what a stop did, what goes on all the same, and why it was refused", async () => {
+    const stop = async (status: number, body: unknown) => {
+      handoffReply = { status, body };
+      const { result } = await callTool("handoff", { action: "stop", id: "as-1" });
+      expect(lastHandoff).toEqual({ url: "/api/internal/handoffs/as-1/stop", body: {} });
+      return [result.isError === true, result.content[0].text];
+    };
+    try {
+      expect(await stop(200, { outcome: "stopped", status: "cancelled" })).toEqual([false,
+        "Stopped hand-off as-1 and what it handed on. Its report comes back to you as stopped; check what it already did before handing the work on again."]);
+      expect(await stop(200, { outcome: "stopped", status: "cancelled", goesOnElsewhere: true })).toEqual([false,
+        "Hand-off as-1 is stopped here and its report comes back to you as stopped, but its teammate is on another server, which can't be told to stop: what it already started there goes on. Tell the person that."]);
+      expect(await stop(200, { outcome: "already-ended", status: "completed" })).toEqual([false, "Hand-off as-1 had already ended (completed); nothing was stopped."]);
+      expect(await stop(403, { error: "Only Priya or an admin can stop this." })).toEqual([true, "Couldn't stop hand-off as-1: Only Priya or an admin can stop this."]);
+
+      handoffReply = { status: 200, body: { receipts: [{ botId: "bot-ops", outcome: "queued", requestId: "as-2" }], message: "Sent." } };
+      await callTool("handoff", { action: "continue", id: "as-1", follow_up: "  Now the second half " });
+      expect(lastHandoff).toEqual({ url: "/api/internal/handoffs/as-1/continue", body: { message: "Now the second half" } });
+      lastHandoff = null;
+      expect((await callTool("handoff", { action: "pause", id: "as-1" })).result.isError).toBe(true);
+      expect(lastHandoff).toBeNull();
+    } finally {
+      handoffReply = { status: 200, body: {} };
+    }
+  });
+
   it("close_thread and list_threads say whether a thread is archived, and a repeat close says it was already closed", async () => {
     try {
       closeReply = { closed: true, threadId: "t-1", title: "Export CSV", botName: "Ops", archived: false };
@@ -1668,6 +1709,22 @@ describe("agents-proxy MCP surface", () => {
     sessionSearchResponse = { hits: [], memoryHits: [] };
     const empty = await callTool("session_search", { query: "nothing like this" });
     expect(empty.result.content[0].text).toContain('Nothing of yours matches "nothing like this" — no earlier conversation and no memory file.');
+
+    const noMemoryMcp = agentsMcp({
+      OMB_HARNESS_URL: `http://127.0.0.1:${stubPort}`,
+      OMB_BOT_ID: "bot-asker",
+      OMB_THREAD_ID: "thread-asker-routine",
+      OMB_COMMS_TOKEN: TOKEN,
+      OMB_MEMORY_ENABLED: "0",
+    });
+    const noMemoryEmpty = await noMemoryMcp({
+      jsonrpc: "2.0",
+      id: 99,
+      method: "tools/call",
+      params: { name: "session_search", arguments: { query: "nothing like this" } },
+    }) as { result: { content: Array<{ text: string }> } };
+    expect(noMemoryEmpty.result.content[0]!.text).toContain('Nothing of yours matches "nothing like this" — no earlier conversation. Try fewer or different words; every word must appear.');
+    expect(noMemoryEmpty.result.content[0]!.text).not.toContain("memory file");
 
     const missing = await callTool("session_search", {});
     expect(missing.result.isError).toBe(true);
@@ -2639,8 +2696,8 @@ describe("coordinate_bots arguments", () => {
     });
     await callTool("coordinate_bots", { bot_ids: ["bot-helper"], message: "notice", reply: "none", doneWhen: "  ", reason: " " });
     expect(lastCoordinateBody).toEqual({ botIds: ["bot-helper"], message: "notice", reply: "none" });
-    await callTool("coordinate_bots", { bot_ids: ["bot-helper"], message: "add a chart", thread: "8d3a9fd7-f6bb-4e7b-9e36-153c6e520728" });
-    expect(lastCoordinateBody).toEqual({ botIds: ["bot-helper"], message: "add a chart", thread: "8d3a9fd7-f6bb-4e7b-9e36-153c6e520728" });
+    await callTool("coordinate_bots", { bot_ids: ["bot-helper"], message: "add a chart", thread: "8d3a9fd7-f6bb-4e7b-9e36-153c6e520728", amend: true });
+    expect(lastCoordinateBody).toEqual({ botIds: ["bot-helper"], message: "add a chart", thread: "8d3a9fd7-f6bb-4e7b-9e36-153c6e520728", amend: true });
   });
 
   it("refuses a thread, reply or consult value outside the contract before contacting the server", async () => {
@@ -2649,11 +2706,12 @@ describe("coordinate_bots arguments", () => {
       { bot_ids: ["bot-helper"], message: "m", reply: "poll" },
       { bot_ids: ["bot-helper"], message: "m", consult: "yes" },
       { bot_ids: ["bot-helper"], message: "m", done_when: ["x"] },
+      { bot_ids: ["bot-helper"], message: "m", amend: "yes" },
     ]) {
       lastCoordinateBody = null;
       const res = await callTool("coordinate_bots", args);
       expect(res.result.isError, JSON.stringify(args)).toBe(true);
-      expect(res.result.content[0].text).toContain('thread ("standing", "new" or the id of a thread you opened on that teammate), reply ("resume" or "none"), consult (true or false), in_my_folder (true or false), done_when, answers and files (an array of at most 5 file paths) are optional');
+      expect(res.result.content[0].text).toContain('thread ("standing", "new" or the id of a thread you opened on that teammate), reply ("resume" or "none"), consult (true or false), in_my_folder (true or false), done_when, answers, amend (boolean) and files (an array of at most 5 file paths) are optional');
       expect(lastCoordinateBody).toBeNull();
     }
   });

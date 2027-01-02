@@ -143,7 +143,7 @@ export function chipAction(chip: Exclude<IntroChip, "ai" | "school">): Action {
   }
 }
 
-function IntroConnectAi({ onClose }: { onClose: () => void }) {
+export function IntroConnectAi({ onClose }: { onClose: () => void }) {
   const instances = useStoreSelector((s) => s.instances);
   const [chosen, setChosen] = useState<string | null>(null);
   return <ConnectAiPlaceContext.Provider value="chat">
