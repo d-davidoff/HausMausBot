@@ -41,6 +41,7 @@ const SKIN_TOKENS = Object.freeze({
   christmas: Object.freeze({ menu: "#172427", hairline: "#2e4043", ink: "#f3f7f5", inkSecondary: "#b9c9cc", accent: "#f0484e" }),
   "christmas-day": Object.freeze({ menu: "#ffffff", hairline: "#c4d0d5", ink: "#13201f", inkSecondary: "#3d4b4d", accent: "#c62a31" }),
   aurora: Object.freeze({ menu: "#1a1c1a", hairline: "#343834", ink: "#f2f5f2", inkSecondary: "#f2f5f2a8", accent: "#3ccf73" }),
+  glass: Object.freeze({ menu: "#352c33", hairline: "#ffffff30", ink: "#ffffff", inkSecondary: "#f1e7e4", accent: "#ffc593" }),
   "classic-daylight": Object.freeze({ menu: "#ffffff", hairline: "#1c1c1c3d", ink: "#1c1c1c", inkSecondary: "#1c1c1cad", accent: "#126fd4" }),
   "classic-midnight": Object.freeze({ menu: "#1f1f1f", hairline: "#383838", ink: "#f5f5f5", inkSecondary: "#f5f5f5a8", accent: "#1084fe" }),
 });
