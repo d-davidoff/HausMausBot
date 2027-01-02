@@ -15,6 +15,7 @@ concurrency:
 
 jobs:
   phones:
+    if: github.repository == 'milind-soni/OpenMausBot'
     name: PR says whether phones need this
     runs-on: ubuntu-latest
     timeout-minutes: 3
